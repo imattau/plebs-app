@@ -1,5 +1,6 @@
 ## v2.7.36 - 2026-12-01
 
+Fix: the Shorts row no longer overflows the viewport on narrow screens
 PeerTube importer rebuilt as a three-step wizard (Link → Details → Review)
 Fix: imported events now point at a real stream instead of the PeerTube watch page
 Fix: stream discovery reads streamingPlaylists[].files (public API exposes nothing in files)

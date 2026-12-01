@@ -1156,7 +1156,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'What Plebs Can Do',
         'dmca.whatWeCanDoDesc': 'While we don\'t host content, we can:',
         'dmca.whatWeCanDoItem1': 'Help you identify which Blossom servers or relays are hosting specific content',
-        'dmca.whatWeCanDoItem2': 'Add content to a local blocklist so it doesn\'t appear in our interface (note: this only affects plebs.app, not other Nostr clients)',
+        'dmca.whatWeCanDoItem2': 'Add content to a local blocklist so it doesn\'t appear in our interface (note: this only affects this interface, not other Nostr clients)',
         'dmca.whatWeCanDoItem3': 'Provide guidance on how to contact the appropriate service operators',
         'dmca.toRequestAssistance': 'To request assistance, please contact us with:',
         'dmca.assistanceItem1': 'The URL or identifier of the infringing content',
@@ -1293,7 +1293,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'Lo que Plebs Puede Hacer',
         'dmca.whatWeCanDoDesc': 'Aunque no alojamos contenido, podemos:',
         'dmca.whatWeCanDoItem1': 'Ayudarle a identificar qué servidores Blossom o relays están alojando contenido específico',
-        'dmca.whatWeCanDoItem2': 'Agregar contenido a una lista de bloqueo local para que no aparezca en nuestra interfaz (nota: esto solo afecta a plebs.app, no a otros clientes Nostr)',
+        'dmca.whatWeCanDoItem2': 'Agregar contenido a una lista de bloqueo local para que no aparezca en nuestra interfaz (nota: esto solo afecta a esta interfaz, no a otros clientes Nostr)',
         'dmca.whatWeCanDoItem3': 'Proporcionar orientación sobre cómo contactar a los operadores de servicio apropiados',
         'dmca.toRequestAssistance': 'Para solicitar asistencia, por favor contáctenos con:',
         'dmca.assistanceItem1': 'La URL o identificador del contenido infractor',
@@ -2232,7 +2232,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'Was Plebs tun kann',
         'dmca.whatWeCanDoDesc': 'Obwohl wir keine Inhalte hosten, können wir:',
         'dmca.whatWeCanDoItem1': 'Ihnen helfen zu identifizieren, welche Blossom-Server oder Relays bestimmte Inhalte hosten',
-        'dmca.whatWeCanDoItem2': 'Inhalte zu einer lokalen Sperrliste hinzufügen, damit sie nicht in unserer Schnittstelle erscheinen (Hinweis: Dies betrifft nur plebs.app, nicht andere Nostr-Clients)',
+        'dmca.whatWeCanDoItem2': 'Inhalte zu einer lokalen Sperrliste hinzufügen, damit sie nicht in unserer Schnittstelle erscheinen (Hinweis: Dies betrifft nur diese Oberfläche, nicht andere Nostr-Clients)',
         'dmca.whatWeCanDoItem3': 'Anleitung geben, wie Sie die entsprechenden Dienstanbieter kontaktieren können',
         'dmca.toRequestAssistance': 'Um Unterstützung anzufordern, kontaktieren Sie uns bitte mit:',
         'dmca.assistanceItem1': 'Die URL oder Kennung des rechtsverletzenden Inhalts',
@@ -3715,7 +3715,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'Plebs 能做什么',
         'dmca.whatWeCanDoDesc': '虽然我们不托管内容，但我们可以：',
         'dmca.whatWeCanDoItem1': '帮助您确定哪些 Blossom 服务器或中继托管特定内容',
-        'dmca.whatWeCanDoItem2': '将内容添加到本地屏蔽列表，使其不在我们的界面中显示（注意：这仅影响 plebs.app，不影响其他 Nostr 客户端）',
+        'dmca.whatWeCanDoItem2': '将内容添加到本地屏蔽列表，使其不在我们的界面中显示（注意：这仅影响本界面，不影响其他 Nostr 客户端）',
         'dmca.whatWeCanDoItem3': '提供如何联系相应服务运营商的指导',
         'dmca.toRequestAssistance': '要请求协助，请联系我们并提供：',
         'dmca.assistanceItem1': '侵权内容的 URL 或标识符',
@@ -4105,7 +4105,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'Plebs ができること',
         'dmca.whatWeCanDoDesc': 'コンテンツをホストしていませんが、以下のことができます：',
         'dmca.whatWeCanDoItem1': '特定のコンテンツをホストしているBlossomサーバーやリレーの特定を支援',
-        'dmca.whatWeCanDoItem2': 'コンテンツをローカルブロックリストに追加し、当インターフェースに表示されないようにする（注意：これはplebs.appにのみ影響し、他のNostrクライアントには影響しません）',
+        'dmca.whatWeCanDoItem2': 'コンテンツをローカルブロックリストに追加し、当インターフェースに表示されないようにする（注意：これはこのインターフェースにのみ影響し、他のNostrクライアントには影響しません）',
         'dmca.whatWeCanDoItem3': '適切なサービスオペレーターへの連絡方法のガイダンスを提供',
         'dmca.toRequestAssistance': '支援をリクエストするには、以下を添えてご連絡ください：',
         'dmca.assistanceItem1': '侵害コンテンツのURLまたは識別子',
@@ -4496,7 +4496,7 @@ const translations = {
         'dmca.whatWeCanDoTitle': 'Plebs가 할 수 있는 것',
         'dmca.whatWeCanDoDesc': '콘텐츠를 호스팅하지 않지만 다음을 할 수 있습니다:',
         'dmca.whatWeCanDoItem1': '특정 콘텐츠를 호스팅하는 Blossom 서버 또는 릴레이 식별 지원',
-        'dmca.whatWeCanDoItem2': '콘텐츠를 로컬 차단 목록에 추가하여 인터페이스에 표시되지 않도록 함(참고: plebs.app에만 영향을 미치며 다른 Nostr 클라이언트에는 영향을 미치지 않음)',
+        'dmca.whatWeCanDoItem2': '콘텐츠를 로컬 차단 목록에 추가하여 인터페이스에 표시되지 않도록 함(참고: 이 인터페이스에만 영향을 미치며 다른 Nostr 클라이언트에는 영향을 미치지 않음)',
         'dmca.whatWeCanDoItem3': '적절한 서비스 운영자에게 연락하는 방법에 대한 안내 제공',
         'dmca.toRequestAssistance': '지원을 요청하려면 다음과 함께 연락하세요:',
         'dmca.assistanceItem1': '침해 콘텐츠의 URL 또는 식별자',
@@ -17690,12 +17690,6 @@ function loadContactPage() {
             </section>
 
             <section class="static-section">
-                <h2>${t('contact.email')}</h2>
-                <p>${t('contact.emailDesc')}</p>
-                <p><a href="mailto:support@plebs.app" class="accent-link">support@plebs.app</a></p>
-            </section>
-
-            <section class="static-section">
                 <h2>${t('contact.github')}</h2>
                 <p>${t('contact.githubDesc')}</p>
                 <p><a href="https://github.com/Spl0itable/plebs-app/issues" target="_blank" rel="noopener" class="accent-link">${t('contact.githubIssues')}</a></p>
@@ -21975,7 +21969,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const signedLegacyNip71Event = await signEvent(legacyNip71Event);
 
                 // Create kind 1 event for backwards compatibility (maximum reach)
-                // Pass the addressable event ID so we can link to it on plebs.app
+                // Pass the addressable event ID so we can link to it in this app
                 const kind1Event = createKind1VideoEvent(videoData, signedAddressableEvent.id);
                 const signedKind1Event = await signEvent(kind1Event);
 

@@ -1,3 +1,18 @@
+## v2.7.36 - 2026-12-01
+
+PeerTube importer rebuilt as a three-step wizard (Link → Details → Review)
+Fix: imported events now point at a real stream instead of the PeerTube watch page
+Fix: stream discovery reads streamingPlaylists[].files (public API exposes nothing in files)
+Fix: no more stripping "-fragmented" from download URLs (that URL serves HTML)
+Fix: API lookups fall back to the CORS proxy for strict instances
+Fix: PeerTube metadata is escaped before rendering (untrusted instance content)
+Polish: one quality option per resolution, other renditions kept as fallbacks
+Polish: inline validation instead of alert(), reading/detection status, retry hints
+Polish: duplicate imports warn before publishing; success opens the published video
+Polish: Create dialog groups "Add a video" (upload / short / PeerTube) and "Go live"
+Polish: login now resumes the import or upload dialog you started
+Add: direct stream URL override for instances that cannot be read automatically
+
 ## v2.7.35 - 2026-12-01
 
 A11y: dialogs are now proper dialogs — role/aria-modal, labelled by their heading

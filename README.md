@@ -23,6 +23,9 @@ Plebs is a decentralized video platform built on the [Nostr](https://github.com/
 - **Shorts** - Short-form video support
 - **Video Downloads** - Download videos directly
 - **Embeddable Player** - Embed videos on external websites
+- **PeerTube Import** - Link a video hosted on any PeerTube instance; a three-step wizard
+  reads its title, description, tags, thumbnail and qualities, then publishes a Nostr event
+  that points at the original streams (no re-upload, other renditions kept as fallbacks)
 - **Video Boosting** - Boost videos with zaps to help them trend
 - **Draft Saving** - Save uploads as drafts and publish later
 - **Client-side Compression** - Compress large videos (up to 5GB) before upload

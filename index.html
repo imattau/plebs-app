@@ -1026,18 +1026,7 @@
             </div>
 
             <div class="create-options">
-                <button class="create-option go-live" onclick="showGoLiveModal()">
-                    <div class="create-option-icon live-icon">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
-                            <circle cx="12" cy="12" r="4"/>
-                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/>
-                        </svg>
-                    </div>
-                    <div class="create-option-text">
-                        <span class="create-option-title" data-i18n="create.goLive">Go Live</span>
-                        <span class="create-option-desc" data-i18n="create.goLiveDesc">Start a live stream or schedule one</span>
-                    </div>
-                </button>
+                <div class="create-group-label">Add a video</div>
 
                 <button class="create-option upload-video" onclick="hideCreateModal(); showUploadModal('video');">
                     <div class="create-option-icon">
@@ -1072,8 +1061,23 @@
                         </svg>
                     </div>
                     <div class="create-option-text">
-                        <span class="create-option-title">Import from Peertube</span>
-                        <span class="create-option-desc">Play Peertube-hosted video without uploading</span>
+                        <span class="create-option-title">Import from PeerTube</span>
+                        <span class="create-option-desc">Link a video already hosted on a PeerTube instance — nothing is re-uploaded</span>
+                    </div>
+                </button>
+
+                <div class="create-group-label">Go live</div>
+
+                <button class="create-option go-live" onclick="showGoLiveModal()">
+                    <div class="create-option-icon live-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
+                            <circle cx="12" cy="12" r="4"/>
+                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/>
+                        </svg>
+                    </div>
+                    <div class="create-option-text">
+                        <span class="create-option-title" data-i18n="create.goLive">Go Live</span>
+                        <span class="create-option-desc" data-i18n="create.goLiveDesc">Start a live stream or schedule one</span>
                     </div>
                 </button>
             </div>
@@ -1084,87 +1088,168 @@
     <div class="modal" id="peertubeModal">
         <div class="modal-content peertube-modal">
             <div class="modal-header">
-                <button class="modal-back-btn" onclick="backToCreateModalFromPeertube()" title="Back to Create" data-i18n-title="upload.backToCreate">
+                <button class="modal-back-btn" onclick="handlePeertubeBack()" title="Back to Create" data-i18n-title="upload.backToCreate"
+                    id="peertubeBackBtn">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
                     </svg>
                 </button>
-                <h2>Import from Peertube</h2>
+                <h2>Import from PeerTube</h2>
                 <button class="close-modal" onclick="hidePeertubeModal()" aria-label="Close" data-i18n-aria-label="common.close">&times;</button>
             </div>
-            <form class="upload-form" id="peertubeImportForm">
-                <div class="form-group">
-                    <label for="peertubeUrl">Peertube Video URL <span class="required-indicator">*</span></label>
-                    <div class="input-with-action">
-                        <input type="url" id="peertubeUrl" class="form-control" placeholder="https://instance/videos/watch/abc123" required>
-                        <button type="button" class="btn-link fetch-metadata-btn" onclick="fetchPeertubeMetadata()">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align: middle; margin-right: 4px;">
-                                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-                            </svg>
-                            Fetch metadata
+
+            <form class="upload-form" id="peertubeImportForm" novalidate>
+                <ol class="wizard-steps" id="peertubeWizardSteps" aria-label="Import steps">
+                    <li class="wizard-step active" data-step="1">
+                        <span class="wizard-step-index">1</span>
+                        <span class="wizard-step-label">Link</span>
+                    </li>
+                    <li class="wizard-step" data-step="2">
+                        <span class="wizard-step-index">2</span>
+                        <span class="wizard-step-label">Details</span>
+                    </li>
+                    <li class="wizard-step" data-step="3">
+                        <span class="wizard-step-index">3</span>
+                        <span class="wizard-step-label">Review</span>
+                    </li>
+                </ol>
+
+                <!-- Step 1: link -->
+                <div class="wizard-panel" id="peertubeStep1">
+                    <div class="form-group">
+                        <label for="peertubeUrl">PeerTube video link <span class="required-indicator">*</span></label>
+                        <div class="input-with-action">
+                            <input type="url" id="peertubeUrl" class="form-control" autocomplete="off" spellcheck="false"
+                                placeholder="https://video.example.org/w/abc123" aria-describedby="peertubeUrlHint peertubeMetaStatus">
+                            <button type="button" class="btn-secondary" id="peertubeFetchBtn" onclick="fetchPeertubeMetadata()">
+                                Check link
+                            </button>
+                        </div>
+                        <p class="form-hint" id="peertubeUrlHint">Paste the link from any PeerTube instance. We read the title,
+                            description, tags, thumbnail and available qualities for you — nothing is uploaded.</p>
+                    </div>
+
+                    <div class="import-loading" id="peertubeLoadState" hidden>
+                        <span class="spinner-small" aria-hidden="true"></span>
+                        <span id="peertubeLoadText">Checking instance…</span>
+                    </div>
+
+                    <div id="peertubeMetaStatus" class="import-status" role="status" aria-live="polite"></div>
+
+                    <div id="peertubePreview" class="import-preview" hidden></div>
+
+                    <div class="wizard-actions">
+                        <button type="button" class="btn-secondary" onclick="backToCreateModalFromPeertube()" data-i18n="common.cancel">
+                            Cancel
+                        </button>
+                        <button type="button" class="upload-btn" id="peertubeContinueBtn" onclick="peertubeGoToStep(2)" disabled>
+                            Continue
                         </button>
                     </div>
-                    <p class="form-hint">Plebs will attempt to fetch metadata and attribute the author from the Peertube instance.</p>
                 </div>
 
-                <div class="form-group">
-                    <label for="peertubeTitle">Title <span class="required-indicator">*</span></label>
-                    <input type="text" id="peertubeTitle" class="form-control" placeholder="Video Title" required>
-                </div>
+                <!-- Step 2: details -->
+                <div class="wizard-panel" id="peertubeStep2" hidden>
+                    <div class="form-group">
+                        <label for="peertubeTitle">Title <span class="required-indicator">*</span></label>
+                        <input type="text" id="peertubeTitle" class="form-control" placeholder="Video title">
+                    </div>
 
-                <div class="form-group">
-                    <label for="peertubeDescription">Description <span style="font-weight: normal; color: var(--text-secondary);">(optional)</span></label>
-                    <textarea id="peertubeDescription" rows="3" class="form-control" placeholder="Describe this Peertube video"></textarea>
-                </div>
+                    <div class="form-group">
+                        <label for="peertubeDescription">Description <span class="label-optional">(optional)</span></label>
+                        <textarea id="peertubeDescription" rows="3" class="form-control" placeholder="Describe this video"></textarea>
+                    </div>
 
-                <div class="form-group">
-                    <label for="peertubeTags">Tags (comma separated) <span class="required-indicator">*</span></label>
-                    <input type="text" id="peertubeTags" class="form-control" placeholder="bitcoin,nostr,tech" required>
-                </div>
+                    <div class="form-group">
+                        <label for="peertubeTags">Tags <span class="required-indicator">*</span></label>
+                        <input type="text" id="peertubeTags" class="form-control" placeholder="bitcoin, nostr, tech">
+                        <p class="form-hint">Comma separated. We add <code>peertube</code> automatically.</p>
+                    </div>
 
-                <div class="form-group">
-                    <label for="peertubeThumbnail">Thumbnail URL <span style="font-weight: normal; color: var(--text-secondary);">(optional)</span></label>
-                    <input type="url" id="peertubeThumbnail" class="form-control" placeholder="https://peertube.instance/thumbnail.jpg">
-                </div>
+                    <div class="form-group">
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="peertubeNSFW">
+                            <label for="peertubeNSFW">Mark as NSFW (18+)</label>
+                        </div>
+                    </div>
 
-                <div class="form-group">
-                    <label for="peertubeAuthor">Peertube Creator <span style="font-weight: normal; color: var(--text-secondary);">(optional)</span></label>
-                    <input type="text" id="peertubeAuthor" class="form-control" placeholder="username@instance">
-                    <p class="form-hint">Used for attribution and to attempt Nostr mapping.</p>
-                </div>
+                    <details class="import-advanced">
+                        <summary>Attribution &amp; playback options</summary>
+                        <div class="import-advanced-body">
+                            <div class="form-group">
+                                <label for="peertubeAuthor">Creator <span class="label-optional">(optional)</span></label>
+                                <input type="text" id="peertubeAuthor" class="form-control" placeholder="username@instance">
+                                <p class="form-hint">Kept in the event as attribution.</p>
+                            </div>
 
-                <div class="form-group">
-                    <label for="peertubeNostr">Creator Nostr Pubkey <span style="font-weight: normal; color: var(--text-secondary);">(optional)</span></label>
-                    <input type="text" id="peertubeNostr" class="form-control" placeholder="npub1... or hex">
-                </div>
+                            <div class="form-group">
+                                <label for="peertubeNostr">Creator's Nostr pubkey <span class="label-optional">(optional)</span></label>
+                                <input type="text" id="peertubeNostr" class="form-control" placeholder="npub1… or hex">
+                                <p class="form-hint">Links the import to their Nostr profile when known.</p>
+                            </div>
 
-                <div class="form-group">
-                    <div class="checkbox-group">
-                        <input type="checkbox" id="peertubeNSFW">
-                        <label for="peertubeNSFW">Mark as NSFW (18+)</label>
+                            <div class="form-group">
+                                <label for="peertubeThumbnail">Thumbnail URL <span class="label-optional">(optional)</span></label>
+                                <input type="url" id="peertubeThumbnail" class="form-control" placeholder="https://…/thumbnail.jpg">
+                            </div>
+
+                            <div class="form-group" id="peertubeStreamOverrideGroup" hidden>
+                                <label for="peertubeStreamOverride">Direct stream URL <span class="label-optional">(needed for manual imports)</span></label>
+                                <input type="url" id="peertubeStreamOverride" class="form-control" placeholder="https://instance/static/…-720.mp4">
+                                <p class="form-hint">We could not read a playable stream from this link. Paste a direct
+                                    .mp4 or .m3u8 URL, or try a different PeerTube link.</p>
+                            </div>
+
+                            <div class="form-group">
+                                <div class="checkbox-group">
+                                    <input type="checkbox" id="peertubeAllowWebTorrent" checked>
+                                    <label for="peertubeAllowWebTorrent">Allow WebTorrent playback</label>
+                                </div>
+                                <div id="peertubeWebTorrentHint" class="form-hint" style="margin-top: 0.25rem;">
+                                    WebTorrent will only run if a magnet is available.</div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <div class="wizard-actions">
+                        <button type="button" class="btn-secondary" onclick="peertubeGoToStep(1)">Back</button>
+                        <button type="button" class="upload-btn" onclick="peertubeGoToStep(3)">Review</button>
                     </div>
                 </div>
 
-                <div class="form-group">
-                    <div class="checkbox-group">
-                        <input type="checkbox" id="peertubeAllowWebTorrent" checked>
-                        <label for="peertubeAllowWebTorrent">Allow WebTorrent playback</label>
+                <!-- Step 3: review -->
+                <div class="wizard-panel" id="peertubeStep3" hidden>
+                    <div class="review-card">
+                        <div class="review-thumb">
+                            <img id="peertubeReviewThumb" alt="">
+                        </div>
+                        <div class="review-body">
+                            <strong id="peertubeReviewTitle">Video title</strong>
+                            <div class="review-meta" id="peertubeReviewMeta">—</div>
+                            <div class="review-tags" id="peertubeReviewTags"></div>
+                        </div>
                     </div>
-                    <div id="peertubeWebTorrentHint" class="form-hint" style="margin-top: 0.25rem;">WebTorrent will only run if a magnet is available.</div>
+
+                    <div class="form-group" id="peertubeQualityGroup" hidden>
+                        <label for="peertubeQuality">Playback quality</label>
+                        <select id="peertubeQuality" class="form-control"></select>
+                        <p class="form-hint">This is the stream other Nostr apps will load first. Other qualities stay
+                            available as fallbacks.</p>
+                    </div>
+
+                    <p class="import-note">
+                        The video stays hosted on the PeerTube instance — Plebs publishes a Nostr event that points to it,
+                        so it appears in feeds, search and profiles without re-uploading.
+                    </p>
+
+                    <div id="peertubeSubmitStatus" class="import-status" role="status" aria-live="polite"></div>
+
+                    <div class="wizard-actions">
+                        <button type="button" class="btn-secondary" onclick="peertubeGoToStep(2)">Back</button>
+                        <button type="submit" class="upload-btn" id="peertubeImportBtn">Import video</button>
+                    </div>
                 </div>
 
-                <div id="peertubeMetaStatus" style="margin: 1rem 0; min-height: 1.3rem; font-size: 0.875rem;"></div>
-                
-                <div id="peertubePreview" class="upload-preview" style="display: none; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem;"></div>
-
-                <div class="upload-actions" style="display: flex; gap: 1rem; margin-top: 1rem;">
-                    <button type="button" class="btn-secondary" onclick="hidePeertubeModal()" style="flex: 1;" data-i18n="common.cancel">
-                        Cancel
-                    </button>
-                    <button type="submit" class="upload-btn" style="flex: 2;">
-                        Import Video
-                    </button>
-                </div>
                 <input type="hidden" id="peertubeStreamUrl">
             </form>
         </div>

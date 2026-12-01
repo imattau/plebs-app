@@ -6171,6 +6171,29 @@ function generateLanguageSelector() {
 // Global state
 let currentUser = null;
 let loginCheckPromise = null; // Promise that resolves when initial login check is complete
+// Action to resume after a successful login (e.g. reopening the import dialog)
+let pendingAfterLoginAction = null;
+
+function runAfterLogin(action) {
+    if (typeof action === 'function') {
+        pendingAfterLoginAction = action;
+    }
+}
+
+function resumeAfterLogin() {
+    const action = pendingAfterLoginAction;
+    pendingAfterLoginAction = null;
+    if (typeof action === 'function') {
+        setTimeout(() => {
+            try {
+                action();
+            } catch (error) {
+                console.error('Failed to resume action after login:', error);
+            }
+        }, 50);
+    }
+}
+
 let relayConnections = {};
 // Reconnect bookkeeping so flaky relays back off instead of hammering the network
 const relayReconnectAttempts = new Map();
@@ -11345,6 +11368,9 @@ async function onUserLoggedIn(freshLogin = false) {
 
     // Unlock login-gated features without page reload
     if (freshLogin) {
+        // Resume whatever the user was doing before being asked to log in
+        // (unlockLoginGatedFeatures can return early, so run this first)
+        resumeAfterLogin();
         unlockLoginGatedFeatures();
     }
 }
@@ -33190,6 +33216,8 @@ let isSwitchingCamera = false; // Flag to prevent handleRecordingComplete during
 
 function showUploadModal(type = 'video') {
     if (!currentUser) {
+        // Resume the upload flow once the user has logged in
+        runAfterLogin(() => showUploadModal(type));
         ensureLoggedIn();
         return;
     }
@@ -35564,11 +35592,13 @@ function hideCreateModal() {
 
 // ===== Go Live Modal Functions =====
 function showGoLiveModal() {
-    hideCreateModal();
     if (!currentUser) {
+        // Resume the streaming flow once the user has logged in
+        runAfterLogin(() => showGoLiveModal());
         ensureLoggedIn();
         return;
     }
+    hideCreateModal();
 
     // Reset form
     document.getElementById('goLiveForm').reset();

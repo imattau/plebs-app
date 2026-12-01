@@ -885,8 +885,6 @@ const translations = {
         'contact.title': 'Contact Us',
         'contact.getInTouch': 'Get In Touch',
         'contact.getInTouchDesc': 'Have questions, feedback, or need support? We\'d love to hear from you!',
-        'contact.email': 'Email',
-        'contact.emailDesc': 'The best way to reach us is through Email:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'For bug reports, feature requests, or technical issues, please open an issue on our GitHub repository:',
         'contact.githubIssues': 'GitHub Issues',
@@ -1428,8 +1426,6 @@ const translations = {
         'contact.title': 'Contáctanos',
         'contact.getInTouch': 'Ponte en Contacto',
         'contact.getInTouchDesc': '¿Tienes preguntas, comentarios o necesitas soporte? ¡Nos encantaría saber de ti!',
-        'contact.email': 'Correo Electrónico',
-        'contact.emailDesc': 'La mejor forma de contactarnos es por correo:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'Para reportar errores, solicitar funciones o problemas técnicos, abre un issue en nuestro repositorio:',
         'contact.githubIssues': 'Issues de GitHub',
@@ -1900,8 +1896,6 @@ const translations = {
         'contact.title': 'Contactez-nous',
         'contact.getInTouch': 'Entrer en Contact',
         'contact.getInTouchDesc': 'Vous avez des questions, des commentaires ou besoin d\'aide? Nous serions ravis de vous entendre!',
-        'contact.email': 'Email',
-        'contact.emailDesc': 'La meilleure façon de nous contacter est par email:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'Pour signaler des bugs, demander des fonctionnalités ou des problèmes techniques, ouvrez un issue sur notre dépôt:',
         'contact.githubIssues': 'Issues GitHub',
@@ -2373,8 +2367,6 @@ const translations = {
         'contact.title': 'Kontakt',
         'contact.getInTouch': 'Kontaktieren Sie uns',
         'contact.getInTouchDesc': 'Haben Sie Fragen, Feedback oder benötigen Support? Wir würden uns freuen, von Ihnen zu hören!',
-        'contact.email': 'E-Mail',
-        'contact.emailDesc': 'Der beste Weg, uns zu kontaktieren, ist per E-Mail:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'Für Bug-Reports, Feature-Anfragen oder technische Probleme öffnen Sie bitte ein Issue in unserem Repository:',
         'contact.githubIssues': 'GitHub Issues',
@@ -2846,8 +2838,6 @@ const translations = {
         'contact.title': 'Entre em Contato',
         'contact.getInTouch': 'Fale Conosco',
         'contact.getInTouchDesc': 'Tem dúvidas, comentários ou precisa de suporte? Adoraríamos ouvir de você!',
-        'contact.email': 'E-mail',
-        'contact.emailDesc': 'A melhor forma de entrar em contato conosco é por e-mail:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'Para reportar bugs, solicitar recursos ou problemas técnicos, abra uma issue em nosso repositório:',
         'contact.githubIssues': 'Issues do GitHub',
@@ -3350,8 +3340,6 @@ const translations = {
         'contact.title': 'Связаться с Нами',
         'contact.getInTouch': 'Связаться',
         'contact.getInTouchDesc': 'Есть вопросы, отзывы или нужна поддержка? Мы будем рады услышать вас!',
-        'contact.email': 'Электронная Почта',
-        'contact.emailDesc': 'Лучший способ связаться с нами — через электронную почту:',
         'contact.github': 'GitHub',
         'contact.githubDesc': 'Для сообщений об ошибках, запросов функций или технических проблем, пожалуйста, откройте issue в нашем репозитории GitHub:',
         'contact.githubIssues': 'GitHub Issues',
@@ -3802,8 +3790,6 @@ const translations = {
         'contact.nostrDesc': '在 Nostr 上关注我们获取更新和社区讨论。',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': '查看源代码、报告问题或为项目做贡献。',
-        'contact.emailTitle': '电子邮件',
-        'contact.emailDesc': '如有商业咨询或支持问题，请联系我们的团队。',
 
         // Terms Page
         'terms.title': '服务条款',
@@ -4192,8 +4178,6 @@ const translations = {
         'contact.nostrDesc': 'Nostrでフォローして最新情報やコミュニティの議論に参加しましょう。',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': 'ソースコードの閲覧、問題の報告、プロジェクトへの貢献ができます。',
-        'contact.emailTitle': 'メール',
-        'contact.emailDesc': 'ビジネスに関するお問い合わせやサポートはチームまでご連絡ください。',
 
         // Terms Page
         'terms.title': '利用規約',
@@ -4583,8 +4567,6 @@ const translations = {
         'contact.nostrDesc': 'Nostr에서 팔로우하여 업데이트와 커뮤니티 토론에 참여하세요.',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': '소스 코드를 보고, 문제를 보고하고, 프로젝트에 기여하세요.',
-        'contact.emailTitle': '이메일',
-        'contact.emailDesc': '비즈니스 문의나 지원 관련 사항은 팀에 연락하세요.',
 
         // Terms Page
         'terms.title': '이용약관',
@@ -5021,8 +5003,6 @@ const translations = {
         'contact.nostrDesc': 'تابعنا على Nostr للحصول على التحديثات والمشاركة في نقاشات المجتمع.',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': 'اطلع على الكود المصدري، أبلغ عن المشكلات، أو ساهم في المشروع.',
-        'contact.emailTitle': 'البريد الإلكتروني',
-        'contact.emailDesc': 'للاستفسارات التجارية أو أسئلة الدعم، تواصل مع فريقنا.',
 
         // Terms Page
         'terms.title': 'شروط الخدمة',
@@ -5461,8 +5441,6 @@ const translations = {
         'contact.nostrDesc': 'अपडेट और समुदाय चर्चाओं के लिए हमें Nostr पर फॉलो करें।',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': 'सोर्स कोड देखें, समस्याएं रिपोर्ट करें, या प्रोजेक्ट में योगदान दें।',
-        'contact.emailTitle': 'ईमेल',
-        'contact.emailDesc': 'व्यावसायिक पूछताछ या सहायता प्रश्नों के लिए हमारी टीम से संपर्क करें।',
 
         // Terms Page
         'terms.title': 'सेवा की शर्तें',
@@ -5900,8 +5878,6 @@ const translations = {
         'contact.nostrDesc': 'Seguici su Nostr per aggiornamenti e discussioni della comunità.',
         'contact.githubTitle': 'GitHub',
         'contact.githubDesc': 'Visualizza il codice sorgente, segnala problemi o contribuisci al progetto.',
-        'contact.emailTitle': 'Email',
-        'contact.emailDesc': 'Per richieste commerciali o domande di supporto, contatta il nostro team.',
 
         // Terms Page
         'terms.title': 'Termini di Servizio',

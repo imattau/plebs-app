@@ -3,13 +3,14 @@ import pluginJs from "@eslint/js";
 
 export default [
   {
-    ignores: ["node_modules/**", "dist/**", "dist-nsite/**"],
+    ignores: ["node_modules/**", "dist/**", "dist-nsite/**", "vendor/**"],
   },
   {
     languageOptions: { 
         globals: {
             ...globals.browser,
-            ...globals.es2021
+            ...globals.es2021,
+            PlebsNostr: "readonly"
         },
         sourceType: "module"
     }

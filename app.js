@@ -6312,7 +6312,7 @@ async function fetchAdminBlocklistFromNostr() {
         };
 
         let blocklistEvent = null;
-        await requestEventsStream(
+        await queryEvents(
             filter,
             event => {
                 // Keep the most recent event
@@ -6502,6 +6502,35 @@ const PUBLISH_ONLY_RELAYS = [
     'wss://sendit.nosflare.com'
 ];
 
+// ===== Nostrify transport wiring =====
+// All reads and writes go through PlebsNostr (nostr.js). It owns the relay
+// pool, reconnection, EOSE handling and publish OKs; this file only supplies
+// relay lists and the signer.
+function ingestNostrEvent(event) {
+    if (!event || !event.id) return;
+
+    allEvents.set(event.id, event);
+
+    if (event.kind === 0) {
+        try {
+            profileCache.set(event.pubkey, JSON.parse(event.content));
+        } catch (error) {
+            console.error('Failed to parse profile:', error);
+        }
+    }
+
+    if (typeof indexVideoLink === 'function') {
+        indexVideoLink(event);
+    }
+}
+
+PlebsNostr.setIngestHook(ingestNostrEvent);
+PlebsNostr.configure({
+    readRelays: () => RELAY_URLS,
+    publishRelays: () => getPublishRelays(),
+    signEvent: (event) => signEvent(event),
+});
+
 // NIP-71 Video Event Kinds (Addressable/Parameterized Replaceable)
 // Using kinds 34235/34236 for addressable events that can be updated
 const NIP71_VIDEO_KIND = 34235;   // Addressable normal/horizontal videos
@@ -6520,6 +6549,12 @@ const NIP53_LIVE_CHAT_KIND = 1311;    // Live chat messages
 
 // All content kinds including live
 const ALL_CONTENT_KINDS = [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND];
+
+// Plebs' own discovery tag. We keep publishing it and use it as a ranking
+// signal, but discovery no longer requires it (other clients' NIP-71/NIP-53
+// content should show up too).
+const PLEBS_VIDEO_TAG = 'pv69420';
+const PLEBS_PRIORITY = 1.2;
 
 // ===== NSFW detection =====
 // Adult content is marked in a few different ways across clients, so the check
@@ -6565,6 +6600,56 @@ const DRAFTS_STORAGE_KEY = 'plebsVideoDrafts';
 
 // Map to link kind 1 events to their NIP-71 counterparts
 let videoEventLinks = new Map(); // Maps kind 1 event ID to kind 21/22 event ID and vice versa
+
+// Address/d-tag index for linked video events. Keeps getAllLinkedEventIds()
+// O(1) instead of scanning every cached event on every call.
+const videoLinkIndex = new Map(); // `${pubkey}:${d}` -> Set<eventId>
+const videoCoordinateIndex = new Map(); // `${kind}:${pubkey}:${d}` -> eventId
+
+function getVideoLinkKeys(event) {
+    const keys = [];
+    const dTag = event.tags?.find((tag) => tag[0] === 'd')?.[1];
+    const nip71DTag = event.tags?.find((tag) => tag[0] === 'nip71-d')?.[1];
+    if (dTag) keys.push(`d:${dTag}`);
+    if (nip71DTag && nip71DTag !== dTag) keys.push(`d:${nip71DTag}`);
+    return keys;
+}
+
+function indexVideoLink(event) {
+    if (!event || ![1, NIP71_VIDEO_KIND, NIP71_SHORT_KIND, NIP71_VIDEO_KIND_LEGACY, NIP71_SHORT_KIND_LEGACY].includes(event.kind)) {
+        return;
+    }
+
+    const dTags = getVideoLinkKeys(event);
+    if (dTags.length === 0) return;
+
+    // Addressable events: only index the newest version of a coordinate.
+    if (event.kind === NIP71_VIDEO_KIND || event.kind === NIP71_SHORT_KIND) {
+        const dTag = dTags[0].slice(2);
+        const coordinate = `${event.kind}:${event.pubkey}:${dTag}`;
+        const previousId = videoCoordinateIndex.get(coordinate);
+        if (previousId && previousId !== event.id) {
+            const previous = allEvents.get(previousId);
+            if (previous && (previous.created_at || 0) > (event.created_at || 0)) {
+                return; // A newer version is already indexed.
+            }
+            for (const key of getVideoLinkKeys(previous || { tags: [] })) {
+                videoLinkIndex.get(`${event.pubkey}:${key}`)?.delete(previousId);
+            }
+        }
+        videoCoordinateIndex.set(coordinate, event.id);
+    }
+
+    for (const key of dTags) {
+        const mapKey = `${event.pubkey}:${key}`;
+        let ids = videoLinkIndex.get(mapKey);
+        if (!ids) {
+            ids = new Set();
+            videoLinkIndex.set(mapKey, ids);
+        }
+        ids.add(event.id);
+    }
+}
 
 // ===== NIP-13 Proof of Work =====
 // Minimum PoW difficulty for reactions and comments to count in trending
@@ -7049,9 +7134,6 @@ function handleUnhideFilteredContent(eventId) {
 }
 
 // ===== PERFORMANCE OPTIMIZATIONS =====
-
-// Relay latency tracking
-const relayLatency = new Map();
 
 // LRU Cache implementation for memory management
 class LRUCache {
@@ -7963,10 +8045,9 @@ function parseNip71VideoEvent(event) {
 
     const tags = event.tags || [];
 
-    // Check for our app identifier
-    if (!tags.some(tag => tag[0] === 't' && tag[1] === 'pv69420')) {
-        return null;
-    }
+    // Accept standard NIP-71 events from any client. Plebs-tagged events are
+    // still preferred when ranking, but requiring the tag hid valid videos.
+    const isPlebs = tags.some(tag => tag[0] === 't' && tag[1] === PLEBS_VIDEO_TAG);
 
     const videoData = {
         title: '',
@@ -7988,6 +8069,7 @@ function parseNip71VideoEvent(event) {
         isShort: isNip71ShortKind(event.kind),
         kind: event.kind,
         peertube: null,
+        isPlebs,
         isNSFW: isVideoNSFW(event)
     };
 
@@ -8116,12 +8198,23 @@ function parseAnyVideoEvent(event) {
 // Check if an event is a video event (kind 1 with pv69420, or NIP-71 kinds)
 function isVideoEvent(event) {
     if (isNip71Kind(event.kind)) {
-        return event.tags?.some(tag => tag[0] === 't' && tag[1] === 'pv69420');
+        const tags = event.tags || [];
+        return tags.some(tag => tag[0] === 't' && tag[1] === PLEBS_VIDEO_TAG) ||
+            tags.some(tag => tag[0] === 'imeta' || tag[0] === 'url' || tag[0] === 'x');
     }
     if (event.kind === 1) {
-        return event.tags?.some(tag => tag[0] === 't' && tag[1] === 'pv69420');
+        return event.tags?.some(tag => tag[0] === 't' && tag[1] === PLEBS_VIDEO_TAG);
     }
     return false;
+}
+
+// Video events from other clients may use imeta/url instead of Plebs' x tag.
+// Live events are renderable through their streaming/recording tags.
+function hasRenderableMedia(event) {
+    if (!event) return false;
+    if (event.kind === NIP53_LIVE_EVENT_KIND) return true;
+    const tags = event.tags || [];
+    return tags.some(tag => tag[0] === 'x' || tag[0] === 'imeta' || tag[0] === 'url');
 }
 
 // Find linked events (kind 1 <-> NIP-71) by d-tag
@@ -8141,7 +8234,7 @@ async function findLinkedVideoEvents(event) {
         };
 
         return new Promise(resolve => {
-            requestEventsStream(filter, (linkedEvent) => {
+            queryEvents(filter, (linkedEvent) => {
                 linkedIds.push(linkedEvent.id);
                 allEvents.set(linkedEvent.id, linkedEvent);
                 videoEventLinks.set(event.id, linkedEvent.id);
@@ -8158,10 +8251,10 @@ async function findLinkedVideoEvents(event) {
             const filter = {
                 kinds: [1, NIP71_VIDEO_KIND, NIP71_SHORT_KIND, NIP71_VIDEO_KIND_LEGACY, NIP71_SHORT_KIND_LEGACY],
                 authors: [event.pubkey],
-                '#t': ['pv69420']
+                limit: 200
             };
 
-            requestEventsStream(filter, (linkedEvent) => {
+            queryEvents(filter, (linkedEvent) => {
                 // Skip self
                 if (linkedEvent.id === event.id) return;
                 if (linkedIds.includes(linkedEvent.id)) return;
@@ -8185,12 +8278,11 @@ async function findLinkedVideoEvents(event) {
         const filter = {
             kinds: [1],
             authors: [event.pubkey],
-            '#nip71-d': [dTag],
-            '#t': ['pv69420']
+            '#nip71-d': [dTag]
         };
 
         return new Promise(resolve => {
-            requestEventsStream(filter, (linkedEvent) => {
+            queryEvents(filter, (linkedEvent) => {
                 linkedIds.push(linkedEvent.id);
                 allEvents.set(linkedEvent.id, linkedEvent);
                 videoEventLinks.set(event.id, linkedEvent.id);
@@ -8324,11 +8416,24 @@ function getAllLinkedEventIds(eventId) {
     const ids = new Set([eventId]);
     const toProcess = [eventId];
 
-    // Traverse all linked events (BFS)
+    // Traverse all linked events (BFS). The d-tag index handles the common
+    // kind 1 <-> NIP-71 links; videoEventLinks keeps manual links working.
     while (toProcess.length > 0) {
         const currentId = toProcess.shift();
+        const event = allEvents.get(currentId);
 
-        // Check for linked events in videoEventLinks
+        if (event) {
+            for (const key of getVideoLinkKeys(event)) {
+                const indexed = videoLinkIndex.get(`${event.pubkey}:${key}`);
+                if (!indexed) continue;
+                for (const id of indexed) {
+                    if (ids.has(id)) continue;
+                    ids.add(id);
+                    toProcess.push(id);
+                }
+            }
+        }
+
         for (const [id, linkedId] of videoEventLinks) {
             if (id === currentId && !ids.has(linkedId)) {
                 ids.add(linkedId);
@@ -8337,30 +8442,6 @@ function getAllLinkedEventIds(eventId) {
             if (linkedId === currentId && !ids.has(id)) {
                 ids.add(id);
                 toProcess.push(id);
-            }
-        }
-    }
-
-    // Also check allEvents for videos with matching d-tag or nip71-d tag
-    const event = allEvents.get(eventId);
-    if (event) {
-        const dTag = event.tags?.find(t => t[0] === 'd')?.[1] ||
-            event.tags?.find(t => t[0] === 'nip71-d')?.[1];
-        if (dTag) {
-            for (const [id, cachedEvent] of allEvents) {
-                if (ids.has(id)) continue;
-                if (cachedEvent.pubkey !== event.pubkey) continue;
-
-                // Check if this event has matching d-tag or nip71-d tag
-                const cachedDTag = cachedEvent.tags?.find(t => t[0] === 'd')?.[1];
-                const cachedNip71DTag = cachedEvent.tags?.find(t => t[0] === 'nip71-d')?.[1];
-
-                if (cachedDTag === dTag || cachedNip71DTag === dTag) {
-                    ids.add(id);
-                    // Also add to videoEventLinks for future lookups
-                    videoEventLinks.set(eventId, id);
-                    videoEventLinks.set(id, eventId);
-                }
             }
         }
     }
@@ -8633,7 +8714,7 @@ async function loadDraftsFromNostr() {
     const nostrDrafts = {};
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             try {
                 const draftData = JSON.parse(event.content);
                 const dTag = event.tags.find(t => t[0] === 'd')?.[1] || '';
@@ -8962,7 +9043,7 @@ async function loadVideoViews(videoEventId) {
 
                 const pageEvents = await new Promise((resolve) => {
                     const events = [];
-                    requestEventsStream(filter, (event) => {
+                    queryEvents(filter, (event) => {
                         events.push(event);
                         viewers.add(event.pubkey);
                     }, () => {
@@ -9089,7 +9170,7 @@ async function loadViewsForVideos(videoIds, updateUI = false) {
 
                 const pageEvents = await new Promise((resolve) => {
                     const events = [];
-                    requestEventsStream(filter, (event) => {
+                    queryEvents(filter, (event) => {
                         events.push(event);
                         const videoId = event.tags.find(t => t[0] === 'e')?.[1];
                         if (videoId && allLinkedIds.has(videoId)) {
@@ -9642,17 +9723,17 @@ function updateRelayStatusIndicator() {
 
     // Only show read relays in the status indicator (not publish-only relays like sendit)
     const displayRelays = RELAY_URLS;
+    const statuses = new Map(PlebsNostr.getRelayStatus().map((entry) => [entry.url, entry]));
     let connectedCount = 0;
     let totalLatency = 0;
     let latencyCount = 0;
 
     displayRelays.forEach(url => {
-        const ws = relayConnections[url];
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        const entry = statuses.get(url);
+        if (entry?.connected) {
             connectedCount++;
-            const latency = relayLatency.get(url);
-            if (latency) {
-                totalLatency += latency;
+            if (entry.latency) {
+                totalLatency += entry.latency;
                 latencyCount++;
             }
         }
@@ -9693,13 +9774,14 @@ function updateRelayStatusDropdown() {
 
     // Only show read relays in the dropdown (not publish-only relays like sendit)
     const displayRelays = RELAY_URLS;
+    const statuses = new Map(PlebsNostr.getRelayStatus().map((entry) => [entry.url, entry]));
 
     let html = '<h4>Relay Connections</h4>';
 
     displayRelays.forEach(url => {
-        const ws = relayConnections[url];
-        const isConnected = ws && ws.readyState === WebSocket.OPEN;
-        const latency = relayLatency.get(url);
+        const entry = statuses.get(url);
+        const isConnected = Boolean(entry?.connected);
+        const latency = entry?.latency;
         const latencyClass = latency ? (latency < 200 ? 'fast' : latency < 500 ? 'medium' : 'slow') : '';
 
         html += `
@@ -9850,85 +9932,23 @@ function makeCardsKeyboardAccessible() {
     });
 }
 
-// Connection retry with exponential backoff
-const connectionRetryState = new Map();
-
-async function connectWithRetry(url, maxRetries = 4) {
-    let retryCount = connectionRetryState.get(url) || 0;
-
-    if (retryCount >= maxRetries) {
-        console.log(`Max retries reached for ${url}, will try again later`);
-        connectionRetryState.set(url, 0);
-        return null;
-    }
-
-    const delay = Math.pow(2, retryCount) * 1000; // 1s, 2s, 4s, 8s
-
-    if (retryCount > 0) {
-        console.log(`Retry ${retryCount}/${maxRetries} for ${url} after ${delay}ms`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-    }
-
-    try {
-        const ws = await connectToRelay(url);
-        connectionRetryState.set(url, 0);
-        return ws;
-    } catch (error) {
-        connectionRetryState.set(url, retryCount + 1);
-        return connectWithRetry(url, maxRetries);
-    }
-}
-
 // Measure relay latency
 async function measureRelayLatency(url) {
-    const ws = relayConnections[url];
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-
-    const start = performance.now();
-    const testSubId = `latency_${Date.now()}`;
-
-    return new Promise((resolve) => {
-        const timeout = setTimeout(() => {
-            relayLatency.set(url, 999);
-            resolve(999);
-        }, 5000);
-
-        const handler = (event) => {
-            try {
-                const data = JSON.parse(event.data);
-                if (data[0] === 'EOSE' && data[1] === testSubId) {
-                    clearTimeout(timeout);
-                    const latency = Math.round(performance.now() - start);
-                    relayLatency.set(url, latency);
-                    ws.removeEventListener('message', handler);
-                    ws.send(JSON.stringify(['CLOSE', testSubId]));
-                    resolve(latency);
-                }
-            } catch (e) { }
-        };
-
-        ws.addEventListener('message', handler);
-        ws.send(JSON.stringify(['REQ', testSubId, { kinds: [0], limit: 1 }]));
-    });
+    return PlebsNostr.measureRelayLatency(url);
 }
 
 // Periodically measure relay latency
 function startLatencyMonitoring() {
-    // Initial measurement after connections are established
-    setTimeout(async () => {
-        for (const url of RELAY_URLS) {
-            await measureRelayLatency(url);
-        }
+    const measureAll = async () => {
+        await Promise.all(RELAY_URLS.map((url) => measureRelayLatency(url)));
         updateRelayStatusIndicator();
-    }, 5000);
+    };
+
+    // Initial measurement after connections are established
+    setTimeout(measureAll, 5000);
 
     // Update every 60 seconds
-    setInterval(async () => {
-        for (const url of RELAY_URLS) {
-            await measureRelayLatency(url);
-        }
-        updateRelayStatusIndicator();
-    }, 60000);
+    setInterval(measureAll, 60000);
 }
 
 // Batch DOM updates for better performance
@@ -10013,56 +10033,27 @@ function toggleTheme() {
 // Initialize all relay connections
 async function initializeRelayConnections() {
     console.log('Initializing relay connections...');
-    const connectionPromises = RELAY_URLS.map(url =>
-        connectToRelay(url).catch(err =>
-            console.error(`Failed to initialize connection to ${url}:`, err)
-        )
-    );
-
-    await Promise.allSettled(connectionPromises);
+    PlebsNostr.warmUp();
     console.log('Relay initialization complete');
 }
 
 // Track relay connection status for UI feedback
 let relayStatus = new Map();
 
-// Monitor relay connection health (reduced frequency - event-based reconnection handles immediate cases)
+// Monitor relay connection health (Nostrify reconnects automatically)
 function monitorRelayConnections() {
-    // Initial status update
     updateRelayStatus();
 
-    // Less frequent background check since ws.onclose already triggers reconnection
-    // Only monitor read relays - publish-only relays (sendit) connect on-demand when needed
     setInterval(() => {
-        const relaysToCheck = RELAY_URLS;
-        let reconnectAttempts = 0;
-
-        relaysToCheck.forEach(url => {
-            const ws = relayConnections[url];
-            const isConnected = ws && ws.readyState === WebSocket.OPEN;
-            relayStatus.set(url, isConnected ? 'connected' : 'disconnected');
-
-            // Respect the backoff: skip relays that are already retrying or that
-            // have been unreachable for a while (a fresh page load retries them)
-            const attempts = relayReconnectAttempts.get(url) || 0;
-            const isWaiting = relayReconnectTimers.has(url);
-
-            if (!isConnected && !isWaiting && attempts < MAX_RELAY_RECONNECT_ATTEMPTS && reconnectAttempts < 2) {
-                // Limit concurrent reconnection attempts to avoid hammering relays
-                reconnectAttempts++;
-                connectToRelay(url).catch(() => {
-                    // Failure is logged once per relay by the socket handlers
-                });
-            }
-        });
-
         updateRelayStatus();
-    }, 30000); // Check every 30 seconds (event-based reconnection handles immediate cases)
+    }, 30000);
 }
 
 // Update relay status for potential UI display
 function updateRelayStatus() {
-    const connected = [...relayStatus.values()].filter(s => s === 'connected').length;
+    const statuses = PlebsNostr.getRelayStatus();
+    const display = statuses.filter((entry) => RELAY_URLS.includes(entry.url));
+    const connected = display.filter((entry) => entry.connected).length;
     const total = RELAY_URLS.length;
     if (connected < total) {
         console.log(`Relay status: ${connected}/${total} connected`);
@@ -13794,7 +13785,7 @@ async function loadSettingsFromNostr() {
 
         let settings = null;
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 try {
                     settings = JSON.parse(event.content);
                 } catch (e) {
@@ -13913,7 +13904,7 @@ function fetchNip65RelayListEvent(pubkey) {
         };
 
         try {
-            requestEventsStream({
+            queryEvents({
                 kinds: [NIP65_RELAY_LIST_KIND],
                 authors: [pubkey],
                 limit: 5
@@ -13977,20 +13968,7 @@ function updateActiveRelays() {
         previousRelayUrls.some((url, index) => url !== RELAY_URLS[index]);
 
     if (relaysChanged) {
-        // Close connections to ALL existing relays first
-        Object.entries(relayConnections).forEach(([url, ws]) => {
-            if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-                ws.close();
-            }
-            delete relayConnections[url];
-        });
-
-        // Clear any existing subscription handlers to prevent memory leaks
-        if (window.subscriptionHandlers) {
-            window.subscriptionHandlers = {};
-        }
-
-        // Initialize connections to new relays
+        PlebsNostr.applyRelayConfig();
         initializeRelayConnections().then(() => {
             console.log('Relay connections updated after settings change');
         });
@@ -15014,8 +14992,7 @@ async function loadNotifications() {
     try {
         const userVideosFilter = {
             kinds: ALL_VIDEO_KINDS,
-            authors: [currentUser.pubkey],
-            '#t': ['pv69420']
+            authors: [currentUser.pubkey]
         };
 
         const userVideos = await fetchEvents(userVideosFilter);
@@ -15036,7 +15013,7 @@ async function loadNotifications() {
         const reactionAuthors = new Set();
 
         await new Promise((resolve) => {
-            requestEventsStream(reactionFilter, (reactionEvent) => {
+            queryEvents(reactionFilter, (reactionEvent) => {
                 const videoId = reactionEvent.tags.find(t => t[0] === 'e')?.[1];
                 if (
                     videoId &&
@@ -15060,7 +15037,7 @@ async function loadNotifications() {
             };
 
             await new Promise((resolve) => {
-                requestEventsStream(profileFilter, async (profileEvent) => {
+                queryEvents(profileFilter, async (profileEvent) => {
                     try {
                         const profile = JSON.parse(profileEvent.content);
                         profileCache.set(profileEvent.pubkey, profile);
@@ -15089,7 +15066,7 @@ async function loadNotifications() {
         };
 
         await new Promise((resolve) => {
-            requestEventsStream(repliesFilter, (event) => {
+            queryEvents(repliesFilter, (event) => {
                 const videoId = event.tags.find(t => t[0] === 'e')?.[1];
                 if (
                     videoId &&
@@ -15109,7 +15086,7 @@ async function loadNotifications() {
         };
 
         await new Promise((resolve) => {
-            requestEventsStream(zapsFilter, (zapEvent) => {
+            queryEvents(zapsFilter, (zapEvent) => {
                 const videoId = zapEvent.tags.find(t => t[0] === 'e')?.[1];
                 if (videoId && videoIds.includes(videoId)) {
                     // Extract zapper pubkey from the 'P' tag (uppercase P for zap receipts)
@@ -15129,8 +15106,7 @@ async function loadNotifications() {
         // First, fetch user's live streams to build 'a' tags
         const userStreamsFilter = {
             kinds: [NIP53_LIVE_EVENT_KIND],
-            authors: [currentUser.pubkey],
-            '#t': ['pv69420']
+            authors: [currentUser.pubkey]
         };
         const userStreams = await fetchEvents(userStreamsFilter);
 
@@ -15156,7 +15132,7 @@ async function loadNotifications() {
             };
 
             await new Promise((resolve) => {
-                requestEventsStream(chatMentionFilter, (chatEvent) => {
+                queryEvents(chatMentionFilter, (chatEvent) => {
                     // Check if the message mentions the current user
                     if (chatEvent.pubkey !== currentUser.pubkey) {
                         const mentionPattern = new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
@@ -15324,7 +15300,7 @@ async function loadNotifications() {
 function fetchEvents(filter) {
     return new Promise((resolve, reject) => {
         const results = [];
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             results.push(event);
         }, () => resolve(results));
     });
@@ -15411,8 +15387,7 @@ async function checkNotificationsInBackground() {
     try {
         const userVideosFilter = {
             kinds: ALL_VIDEO_KINDS,
-            authors: [currentUser.pubkey],
-            '#t': ['pv69420']
+            authors: [currentUser.pubkey]
         };
 
         const userVideos = await fetchEvents(userVideosFilter);
@@ -15457,7 +15432,7 @@ async function checkNotificationsInBackground() {
 async function fetchNotificationEvents(filter, videoIds, isZap = false) {
     const events = [];
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const videoId = event.tags.find(t => t[0] === 'e')?.[1];
             if (videoId && videoIds.includes(videoId)) {
                 if (isZap) {
@@ -15575,8 +15550,7 @@ async function loadLikedVideos() {
 
     const reactionFilter = {
         kinds: [7],
-        authors: [currentUser.pubkey],
-        '#t': ['pv69420']
+        authors: [currentUser.pubkey]
     };
 
     // Also fetch live stream reactions that may not have the #t tag (backwards compatibility)
@@ -15587,7 +15561,7 @@ async function loadLikedVideos() {
 
     await Promise.all([
         new Promise((resolve) => {
-            requestEventsStream(reactionFilter, (event) => {
+            queryEvents(reactionFilter, (event) => {
                 if (event.content === '👍' || event.content === '+') {
                     const videoIdTag = event.tags.find(tag => tag[0] === 'e');
                     if (videoIdTag) {
@@ -15602,7 +15576,7 @@ async function loadLikedVideos() {
             }, resolve);
         }),
         new Promise((resolve) => {
-            requestEventsStream(liveReactionFilter, (event) => {
+            queryEvents(liveReactionFilter, (event) => {
                 // Only process live stream reactions (those with #a tag starting with 30311:)
                 if (event.content === '👍' || event.content === '+') {
                     const aTag = event.tags.find(tag => tag[0] === 'a' && tag[1]?.startsWith('30311:'));
@@ -15634,12 +15608,11 @@ async function loadLikedVideos() {
     await Promise.all(idBatches.map(async (batch) => {
         const videoFilter = {
             kinds: ALL_VIDEO_KINDS,
-            '#t': ['pv69420'],
             ids: batch
         };
 
         await new Promise((resolve) => {
-            requestEventsStream(videoFilter, (event) => {
+            queryEvents(videoFilter, (event) => {
                 if (!seenIds.has(event.id)) {
                     seenIds.add(event.id);
                     allVideos.push(event);
@@ -15661,7 +15634,7 @@ async function loadLikedVideos() {
                 const dTag = parts.slice(2).join(':'); // Handle dTags with colons
 
                 await new Promise((resolve) => {
-                    requestEventsStream({
+                    queryEvents({
                         kinds: [NIP53_LIVE_EVENT_KIND],
                         authors: [pubkey],
                         '#d': [dTag]
@@ -15778,7 +15751,7 @@ async function loadLikedVideos() {
     await Promise.all(profileBatches.map(async (batch) => {
         const profileFilter = { kinds: [0], authors: batch };
         await new Promise((resolve) => {
-            requestEventsStream(profileFilter, (profileEvent) => {
+            queryEvents(profileFilter, (profileEvent) => {
                 try {
                     const profile = JSON.parse(profileEvent.content);
                     profileCache.set(profileEvent.pubkey, profile);
@@ -15929,7 +15902,7 @@ async function loadWatchHistoryFromNostr() {
         let nostrTimestamp = 0;
 
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 try {
                     nostrHistory = JSON.parse(event.content);
                     nostrTimestamp = event.created_at * 1000;
@@ -16002,7 +15975,7 @@ async function clearWatchHistoryFromNostr() {
         let existingEventId = null;
 
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 existingEventId = event.id;
             }, resolve);
         });
@@ -16203,7 +16176,7 @@ async function getRecommendations(limit = 12, excludeIds = []) {
     return new Promise((resolve) => {
         const candidateVideos = [];
 
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             if (!watchedIds.has(event.id)) {
                 const score = calculateVideoScore(event, preferences, watchedIds);
                 if (score >= 0) {
@@ -16299,7 +16272,7 @@ async function getSimilarVideos(currentVideoEvent, limit = 8, excludeIds = [], p
         };
 
         // Fetch recent videos and score by similarity
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             if (!watchedIds.has(event.id) && !seenIds.has(event.id) && event.id !== currentVideoEvent.id) {
                 seenIds.add(event.id);
                 const score = calculateVideoSimilarity(currentVideoEvent, event);
@@ -16310,7 +16283,7 @@ async function getSimilarVideos(currentVideoEvent, limit = 8, excludeIds = [], p
         }, processComplete);
 
         // Fetch by author (these get a boost)
-        requestEventsStream(authorFilter, (event) => {
+        queryEvents(authorFilter, (event) => {
             if (!watchedIds.has(event.id) && !seenIds.has(event.id) && event.id !== currentVideoEvent.id) {
                 seenIds.add(event.id);
                 const score = calculateVideoSimilarity(currentVideoEvent, event);
@@ -16323,7 +16296,7 @@ async function getSimilarVideos(currentVideoEvent, limit = 8, excludeIds = [], p
         // Fetch by matching tags (topic-related videos get a boost)
         if (tagFilters.length > 0) {
             tagFilters.forEach(tagFilter => {
-                requestEventsStream(tagFilter, (event) => {
+                queryEvents(tagFilter, (event) => {
                     if (!watchedIds.has(event.id) && !seenIds.has(event.id) && event.id !== currentVideoEvent.id) {
                         seenIds.add(event.id);
                         const score = calculateVideoSimilarity(currentVideoEvent, event);
@@ -16408,7 +16381,6 @@ async function refreshRecommendedSection() {
         // Fetch video events
         const videoFilter = {
             kinds: ALL_VIDEO_KINDS,
-            '#t': ['pv69420'],
             ids: recommendedIds
         };
 
@@ -16496,7 +16468,7 @@ async function refreshRecommendedSection() {
         };
 
         // Stream events and render progressively
-        requestEventsStream(videoFilter, (event) => {
+        queryEvents(videoFilter, (event) => {
             allEvents.set(event.id, event);
             // Remove any legacy counterpart that was already added (handles race condition)
             removeLegacyCounterpart(event, videos, renderedIds);
@@ -16829,11 +16801,11 @@ async function loadSidebarRecommendations(currentVideoEvent) {
         if (recommendedIds.length > 0) {
             const videoFilter = {
                 kinds: ALL_VIDEO_KINDS,
-                '#t': ['pv69420'],
+
                 ids: recommendedIds
             };
 
-            requestEventsStream(videoFilter, (event) => {
+            queryEvents(videoFilter, (event) => {
                 videoMap.set(event.id, event);
                 allEvents.set(event.id, event);
                 renderSidebarCard(event);
@@ -16860,7 +16832,7 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                         limit: needed + 30
                     };
 
-                    requestEventsStream(preferredFilter, (event) => {
+                    queryEvents(preferredFilter, (event) => {
                         if (!usedIds.has(event.id)) {
                             usedIds.add(event.id);
                             orderMap.set(event.id, latestOrder++);
@@ -16878,7 +16850,7 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                                 limit: stillNeeded + 20
                             };
 
-                            requestEventsStream(fallbackFilter, (event) => {
+                            queryEvents(fallbackFilter, (event) => {
                                 if (!usedIds.has(event.id)) {
                                     usedIds.add(event.id);
                                     orderMap.set(event.id, latestOrder++);
@@ -16918,7 +16890,7 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                 limit: desktopLimit + 30
             };
 
-            requestEventsStream(preferredFilter, (event) => {
+            queryEvents(preferredFilter, (event) => {
                 if (!usedIds.has(event.id)) {
                     usedIds.add(event.id);
                     orderMap.set(event.id, latestOrder++);
@@ -16936,7 +16908,7 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                         limit: stillNeeded + 20
                     };
 
-                    requestEventsStream(fallbackFilter, (event) => {
+                    queryEvents(fallbackFilter, (event) => {
                         if (!usedIds.has(event.id)) {
                             usedIds.add(event.id);
                             orderMap.set(event.id, latestOrder++);
@@ -16975,11 +16947,11 @@ async function loadSidebarRecommendations(currentVideoEvent) {
             const stillNeeded = desktopLimit - renderedIds.size + 5;
             const watchedFilter = {
                 kinds: ALL_VIDEO_KINDS,
-                '#t': ['pv69420'],
+
                 ids: olderWatchedIds.slice(0, stillNeeded + 10)
             };
 
-            requestEventsStream(watchedFilter, (event) => {
+            queryEvents(watchedFilter, (event) => {
                 // Only skip current video and very recent watches
                 if (event.id !== currentVideoEvent.id && !recentHistory.includes(event.id) && !renderedIds.has(event.id)) {
                     orderMap.set(event.id, latestOrder++);
@@ -17097,7 +17069,7 @@ function applySidebarValidation(card, isSuspiciousProfile) {
     const shouldShowNSFWOverlay = !isOwnVideo && isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own videos)
     const isReportedByFollowsCheck = !isOwnVideo && isReportedByFollowsSync(eventId, event.pubkey);
-    const shouldShowCommunityWarning = !isOwnVideo && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(eventId) && !shouldSkipCommunityWarning();
+    const shouldShowCommunityWarning = !isOwnVideo && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(eventId) && !shouldSkipCommunityWarning();
     const needsOverlay = shouldShowNSFWOverlay || shouldShowCommunityWarning;
     const overlayType = shouldShowNSFWOverlay ? 'nsfw' : 'ratioed';
 
@@ -17159,16 +17131,6 @@ function createSidebarVideoCard(event, profile, reactions) {
     const isNSFW = isVideoNSFW(event);
     const isRatioed = isVideoRatioed(reactions || {});
 
-    // Check validation cache first - if we've validated this pubkey, use cached result
-    let isSuspiciousProfile = false;
-    if (profileValidationCache.has(event.pubkey)) {
-        isSuspiciousProfile = profileValidationCache.get(event.pubkey).isSuspicious;
-    } else {
-        // Fallback to basic field check if not validated yet
-        const profileChecked = profileCache.has(event.pubkey);
-        isSuspiciousProfile = profileChecked && (!profile || !avatarUrl || !nip05);
-    }
-
     // Check boosts cache for boost highlighting
     const boostAmount = boostsCache.get(event.id) || 0;
     const boostLevel = getBoostLevel(boostAmount);
@@ -17180,7 +17142,7 @@ function createSidebarVideoCard(event, profile, reactions) {
     const showNSFWOverlay = !isOwnVideo && isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own videos)
     const isReportedByFollowsCheck = !isOwnVideo && isReportedByFollowsSync(event.id, event.pubkey);
-    const showCommunityWarning = !isOwnVideo && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
+    const showCommunityWarning = !isOwnVideo && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
     const showBlurred = showNSFWOverlay || showCommunityWarning;
 
     // NSFW takes precedence for overlay type
@@ -17699,11 +17661,10 @@ async function loadWatchHistory() {
         // Fetch regular videos
         const videoFilter = {
             kinds: ALL_VIDEO_KINDS,
-            '#t': ['pv69420'],
             ids: batch
         };
 
-        requestEventsStream(videoFilter, (event) => {
+        queryEvents(videoFilter, (event) => {
             allEvents.set(event.id, event);
 
             // Separate shorts from videos
@@ -17725,7 +17686,7 @@ async function loadWatchHistory() {
             ids: batch
         };
 
-        requestEventsStream(liveFilter, (event) => {
+        queryEvents(liveFilter, (event) => {
             allEvents.set(event.id, event);
             liveMap.set(event.id, event);
             scheduleRender();
@@ -18695,7 +18656,7 @@ async function loadAdminAnalytics() {
         };
 
         const allVideos = [];
-        await requestEventsStream(
+        await queryEvents(
             videoFilter,
             event => allVideos.push(event),
             { timeout: 15000 }
@@ -18721,7 +18682,7 @@ async function loadAdminAnalytics() {
 
         let totalBoostSats = 0;
         let boostCount = 0;
-        await requestEventsStream(
+        await queryEvents(
             boostZapsFilter,
             event => {
                 // Check if it's a boost payment
@@ -18788,7 +18749,7 @@ async function loadAdminAnalytics() {
                     limit: 2000
                 };
 
-                await requestEventsStream(
+                await queryEvents(
                     reactionFilter,
                     event => {
                         // Track user activity
@@ -18813,7 +18774,7 @@ async function loadAdminAnalytics() {
                     limit: 1000
                 };
 
-                await requestEventsStream(
+                await queryEvents(
                     commentFilter,
                     event => {
                         trackUserActivity(event.pubkey, event.created_at);
@@ -19543,7 +19504,7 @@ async function pollForBoostReceipt(eventId, amount) {
         let foundReceipt = false;
 
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 try {
                     // Check if this is a boost zap to walletofsatoshi
                     const pTag = event.tags.find(tag => tag[0] === 'p');
@@ -19780,7 +19741,7 @@ async function loadBoostsForVideo(eventId, onUpdate = null) {
     let totalBoosts = 0;
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             try {
                 // Check if this has the purpose=boost tag
                 const description = event.tags.find(tag => tag[0] === 'description')?.[1];
@@ -19842,7 +19803,7 @@ async function loadBoostsForVideos(eventIds, onUpdate = null) {
     eventIds.forEach(id => boostsByEvent.set(id, 0));
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Skip if we've already counted this boost
             if (seenBoostIds.has(event.id)) return;
             seenBoostIds.add(event.id);
@@ -20167,7 +20128,7 @@ async function pollForZapReceipt(recipientPubkey, amount, eventId, paymentHash) 
         let foundReceipt = false;
 
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 try {
                     // Skip if we've already processed this receipt
                     if (processedZapReceipts.has(event.id)) {
@@ -20712,228 +20673,62 @@ function handleRelayMessage(relayUrl, message) {
     }
 }
 
-// Get relays sorted by latency (fastest first)
-function getRelaysSortedByLatency() {
-    return [...RELAY_URLS].sort((a, b) => {
-        const latencyA = relayLatency.get(a) || 1000;
-        const latencyB = relayLatency.get(b) || 1000;
-        return latencyA - latencyB;
-    });
+// Query relays through Nostrify (nostr.js).
+// Callback-compatible with the old streaming helper; new code should use
+// `const events = await queryEvents([filter])`.
+function queryEvents(filters, onEvent, onComplete, options) {
+    return PlebsNostr.queryEvents(filters, onEvent, onComplete, options);
 }
 
-// Streaming request events (optimized with early delivery)
-async function requestEventsStream(filter, onEvent, onComplete) {
-    const subscriptionId = Math.random().toString(36).substring(7);
-    const eventsMap = new Map();
-    const seenEventIds = new Set();
-    let completedRelays = 0;
-    let earlyCompleteTriggered = false;
-    const sortedRelays = getRelaysSortedByLatency();
-    const totalRelays = sortedRelays.length;
-    // Require more relays if we haven't found any data yet
-    const minRelaysForEmptyResult = Math.min(3, totalRelays);
-    const activeSubscriptions = new Set();
-    const relayStartTimes = new Map();
-
-    if (!window.subscriptionHandlers) {
-        window.subscriptionHandlers = {};
-    }
-
-    window.subscriptionHandlers[subscriptionId] = (event) => {
-        if (!eventsMap.has(event.id)) {
-            eventsMap.set(event.id, event);
-            if (onEvent && !seenEventIds.has(event.id)) {
-                seenEventIds.add(event.id);
-                onEvent(event);
-            }
-        }
-    };
-
-    // Trigger early completion when we have enough data
-    const triggerEarlyComplete = () => {
-        if (!earlyCompleteTriggered && onComplete) {
-            earlyCompleteTriggered = true;
-            onComplete(Array.from(eventsMap.values()));
-        }
-    };
-
-    // Final cleanup when all relays complete
-    const finalCleanup = () => {
-        delete window.subscriptionHandlers[subscriptionId];
-        // Trigger onComplete if not already done
-        if (!earlyCompleteTriggered && onComplete) {
-            onComplete(Array.from(eventsMap.values()));
-        }
-    };
-
-    // Connect to all relays in parallel for faster initial response
-    const connectionPromises = sortedRelays.map(async (url) => {
-        try {
-            relayStartTimes.set(url, Date.now());
-            const ws = await connectToRelay(url);
-            const req = JSON.stringify(['REQ', subscriptionId, filter]);
-            ws.send(req);
-            activeSubscriptions.add(url);
-
-            // Create a dedicated message handler for EOSE
-            const handleEOSE = (event) => {
-                try {
-                    const message = JSON.parse(event.data);
-                    if (message[0] === 'EOSE' && message[1] === subscriptionId) {
-                        // Update relay latency tracking
-                        const startTime = relayStartTimes.get(url);
-                        if (startTime) {
-                            const latency = Date.now() - startTime;
-                            relayLatency.set(url, latency);
-                        }
-
-                        completedRelays++;
-                        activeSubscriptions.delete(url);
-                        ws.removeEventListener('message', handleEOSE);
-
-                        // Send CLOSE command for this subscription
-                        if (ws.readyState === WebSocket.OPEN) {
-                            ws.send(JSON.stringify(['CLOSE', subscriptionId]));
-                        }
-
-                        // Trigger early complete:
-                        // - If we have events, complete after 2 relays (we found data)
-                        // - If no events yet, wait for more relays before giving up
-                        const hasEvents = eventsMap.size > 0;
-                        const enoughRelays = hasEvents ? completedRelays >= 2 : completedRelays >= minRelaysForEmptyResult;
-                        if (enoughRelays && !earlyCompleteTriggered) {
-                            triggerEarlyComplete();
-                        }
-
-                        if (completedRelays === totalRelays) {
-                            finalCleanup();
-                        }
-                    }
-                } catch (error) {
-                    // Ignore parse errors
-                }
-            };
-
-            // Add EOSE handler
-            ws.addEventListener('message', handleEOSE);
-
-            // Clean up the EOSE handler after a timeout
-            setTimeout(() => {
-                ws.removeEventListener('message', handleEOSE);
-                if (activeSubscriptions.has(url)) {
-                    completedRelays++;
-                    activeSubscriptions.delete(url);
-
-                    if (ws.readyState === WebSocket.OPEN) {
-                        ws.send(JSON.stringify(['CLOSE', subscriptionId]));
-                    }
-
-                    if (completedRelays === totalRelays) {
-                        finalCleanup();
-                    }
-                }
-            }, 15000); // Reduced from 30s to 15s timeout
-
-        } catch (error) {
-            console.error(`Failed to connect to ${url}:`, error);
-            completedRelays++;
-            if (completedRelays === totalRelays) {
-                finalCleanup();
-            }
-        }
-    });
-
-    // Wait for all connection attempts to start (not complete)
-    await Promise.allSettled(connectionPromises);
-
-    // Trigger early complete after 3 seconds if we have any events
-    setTimeout(() => {
-        if (!earlyCompleteTriggered && eventsMap.size > 0) {
-            triggerEarlyComplete();
-        }
-    }, 3000);
+// Persistent subscription with automatic reconnect/resubscribe.
+function subscribeEvents(filters, onEvent, options) {
+    return PlebsNostr.subscribe(filters, onEvent, options);
 }
 
-// Persistent subscription that stays open for real-time updates (doesn't close after EOSE)
-// Returns an object with an unsubscribe() method to clean up
-function subscribePersistent(filter, onEvent) {
-    const subscriptionId = 'live_' + Math.random().toString(36).substring(7);
-    const seenEventIds = new Set();
-    const activeConnections = new Map(); // url -> ws
-    let isActive = true;
+// Profiles are replaceable; a relay miss should not hide a user forever.
+const PROFILE_MISS_TTL = 5 * 60 * 1000;
+const profileLookupTime = new Map();
 
-    if (!window.subscriptionHandlers) {
-        window.subscriptionHandlers = {};
-    }
+function chunkArray(items, size) {
+    const chunks = [];
+    for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+    return chunks;
+}
 
-    window.subscriptionHandlers[subscriptionId] = (event) => {
-        if (!seenEventIds.has(event.id) && isActive) {
-            seenEventIds.add(event.id);
-            onEvent(event);
+/**
+ * Fetch kind-0 profiles in chunks. Returns a Map of pubkey -> profile|null.
+ * Cached profiles are returned immediately; misses are retried after a TTL.
+ */
+async function queryProfiles(pubkeys, options = {}) {
+    const unique = [...new Set((pubkeys || []).filter((pk) => typeof pk === 'string' && pk.length === 64))];
+    const now = Date.now();
+    const need = unique.filter((pk) => {
+        const cached = profileCache.get(pk);
+        if (cached) return false;
+        if (cached === null && !options.fresh) {
+            const checkedAt = profileLookupTime.get(pk) || 0;
+            if (now - checkedAt < PROFILE_MISS_TTL) return false;
         }
-    };
-
-    // Connect to relays and keep subscriptions open
-    const sortedRelays = getRelaysSortedByLatency();
-
-    sortedRelays.forEach(async (url) => {
-        try {
-            const ws = await connectToRelay(url);
-            if (!isActive) return; // Check if unsubscribed during connection
-
-            activeConnections.set(url, ws);
-            const req = JSON.stringify(['REQ', subscriptionId, filter]);
-            ws.send(req);
-
-            // Handle EOSE but DON'T close the subscription - keep it open for real-time
-            const handleMessages = (event) => {
-                try {
-                    const message = JSON.parse(event.data);
-                    // We just acknowledge EOSE but don't close - subscription stays open
-                    if (message[0] === 'EOSE' && message[1] === subscriptionId) {
-                        // Subscription is now ready for real-time events
-                        console.log(`Live subscription ${subscriptionId} ready on ${url}`);
-                    }
-                } catch (error) {
-                    // Ignore parse errors
-                }
-            };
-
-            ws.addEventListener('message', handleMessages);
-
-            // Store cleanup function
-            if (!ws._persistentHandlers) ws._persistentHandlers = new Map();
-            ws._persistentHandlers.set(subscriptionId, handleMessages);
-
-        } catch (error) {
-            console.error(`Failed to set up persistent subscription on ${url}:`, error);
-        }
+        return true;
     });
 
-    // Return unsubscribe function
-    return {
-        unsubscribe: () => {
-            isActive = false;
-            delete window.subscriptionHandlers[subscriptionId];
-
-            // Close subscriptions on all relays
-            activeConnections.forEach((ws, url) => {
-                try {
-                    if (ws.readyState === WebSocket.OPEN) {
-                        ws.send(JSON.stringify(['CLOSE', subscriptionId]));
-                    }
-                    // Remove message handler
-                    if (ws._persistentHandlers && ws._persistentHandlers.has(subscriptionId)) {
-                        ws.removeEventListener('message', ws._persistentHandlers.get(subscriptionId));
-                        ws._persistentHandlers.delete(subscriptionId);
-                    }
-                } catch (error) {
-                    console.error(`Error closing subscription on ${url}:`, error);
-                }
+    if (need.length > 0) {
+        await Promise.all(chunkArray(need, 100).map(async (chunk) => {
+            await queryEvents({
+                kinds: [0],
+                authors: chunk,
+                limit: chunk.length,
             });
-            activeConnections.clear();
+        }));
+
+        const checkedAt = Date.now();
+        for (const pk of need) {
+            profileLookupTime.set(pk, checkedAt);
+            if (!profileCache.has(pk)) profileCache.set(pk, null);
         }
-    };
+    }
+
+    return new Map(unique.map((pk) => [pk, profileCache.get(pk) || null]));
 }
 
 // Function to handle streaming video display
@@ -21163,7 +20958,7 @@ async function displayVideosStream(title, filter, clientFilter = null, container
                 authors: chunk
             };
 
-            await requestEventsStream(filter, (profileEvent) => {
+            await queryEvents(filter, (profileEvent) => {
                 try {
                     const profile = JSON.parse(profileEvent.content);
                     profileCache.set(profileEvent.pubkey, profile);
@@ -21215,9 +21010,9 @@ async function displayVideosStream(title, filter, clientFilter = null, container
         await loadViewsForVideos(videoIds, true);
     };
 
-    await requestEventsStream(filter, (event) => {
+    await queryEvents(filter, (event) => {
         const tags = event.tags || [];
-        if (!tags.some(tag => tag[0] === 'x')) return;
+        if (!hasRenderableMedia(event)) return;
 
         if (clientFilter && !clientFilter(event)) return;
 
@@ -21370,7 +21165,7 @@ async function loadReactionsForVideos(videoIds, onUpdate = null) {
         };
 
         await new Promise((resolve) => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 const reactionVideoId = event.tags.find(tag => tag[0] === 'e')?.[1];
                 if (!reactionVideoId || !allLinkedIds.has(reactionVideoId)) return;
 
@@ -21458,7 +21253,7 @@ async function loadZapsForVideo(eventId, onUpdate = null) {
     const zaps = [];
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             try {
                 // Check if this is a boost zap (skip if it is)
                 const pTag = event.tags.find(tag => tag[0] === 'p');
@@ -21519,7 +21314,7 @@ async function loadZapsForVideos(eventIds, onUpdate = null) {
     const seenZapIds = new Set(); // Prevent double-counting
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Skip if we've already counted this zap
             if (seenZapIds.has(event.id)) return;
             seenZapIds.add(event.id);
@@ -21691,40 +21486,11 @@ async function sendReaction(eventId, reaction) {
 
 // Function to fetch a single profile
 async function fetchUserProfile(pubkey) {
-    if (profileCache.has(pubkey)) {
-        return profileCache.get(pubkey);
-    }
+    const cached = profileCache.get(pubkey);
+    if (cached) return cached;
 
-    return new Promise((resolve) => {
-        let found = false;
-        const filter = {
-            kinds: [0],
-            authors: [pubkey],
-            limit: 1
-        };
-
-        // Returns immediately when profile is found on any relay
-        // If not found, waits for 3+ relays before giving up
-        requestEventsStream(filter, (event) => {
-            if (!found && event.pubkey === pubkey) {
-                found = true;
-                try {
-                    const profile = JSON.parse(event.content);
-                    profileCache.set(event.pubkey, profile);
-                    resolve(profile);
-                } catch (e) {
-                    console.error('Failed to parse profile:', e);
-                    resolve(null);
-                }
-            }
-        }, () => {
-            if (!found) {
-                // Mark as checked even if not found
-                profileCache.set(pubkey, null);
-                resolve(null);
-            }
-        });
-    });
+    const profiles = await queryProfiles([pubkey]);
+    return profiles.get(pubkey) || null;
 }
 
 // Load user profile
@@ -21741,8 +21507,9 @@ function loadProfileAndUpdateCards(pubkey) {
     }
 
     // If already cached, still update cards to trigger validation (for NIP-05 checkmark)
-    if (profileCache.has(pubkey)) {
-        const profile = profileCache.get(pubkey);
+    const cachedProfile = profileCache.get(pubkey);
+    if (cachedProfile) {
+        const profile = cachedProfile;
         const cards = document.querySelectorAll(`[data-pubkey="${pubkey}"]`);
         cards.forEach(card => {
             const eventId = card.dataset.eventId || card.id?.replace('video-card-', '');
@@ -21812,42 +21579,12 @@ function loadProfileAndUpdateCards(pubkey) {
 
 // Load multiple user profiles
 async function loadUserProfiles(pubkeys) {
-    const uniquePubkeys = [...new Set(pubkeys)];
-    const uncachedPubkeys = uniquePubkeys.filter(pk => !profileCache.has(pk));
-
-    if (uncachedPubkeys.length > 0) {
-        const filter = {
-            kinds: [0],
-            authors: uncachedPubkeys
-        };
-
-        // Query all relays for profiles - early completion triggers when:
-        // - We have data AND 2+ relays responded, OR
-        // - We have no data AND 3+ relays responded (give more chance to find)
-        await new Promise((resolve) => {
-            requestEventsStream(filter, (profileEvent) => {
-                try {
-                    const profile = JSON.parse(profileEvent.content);
-                    profileCache.set(profileEvent.pubkey, profile);
-                } catch (e) {
-                    console.error('Failed to parse profile:', e);
-                }
-            }, resolve);
-        });
-
-        // Mark all looked-up pubkeys as "checked" even if no profile was found
-        // This allows community warning logic to know a lookup was attempted
-        uncachedPubkeys.forEach(pk => {
-            if (!profileCache.has(pk)) {
-                profileCache.set(pk, null); // null means "checked but not found"
-            }
-        });
-    }
+    const profilesMap = await queryProfiles(pubkeys);
 
     const profiles = {};
-    uniquePubkeys.forEach(pk => {
-        profiles[pk] = profileCache.get(pk) || null;
-    });
+    for (const [pk, profile] of profilesMap) {
+        profiles[pk] = profile || null;
+    }
 
     return profiles;
 }
@@ -21871,28 +21608,21 @@ function getPublishRelays() {
     return relays;
 }
 
-// Publish event to relays (parallelized for faster publishing)
+// Publish an event and wait for relay OK responses.
+let lastPublishResult = null;
+
 async function publishEvent(event) {
-    const eventMessage = JSON.stringify(['EVENT', event]);
-    const allPublishRelays = getPublishRelays();
-
-    // Publish to all relays in parallel for faster delivery
-    const publishPromises = allPublishRelays.map(async (url) => {
-        try {
-            const ws = await connectToRelay(url);
-            ws.send(eventMessage);
-            console.log(`Published to ${url}`);
-            return { url, success: true };
-        } catch (error) {
-            console.error(`Failed to publish to ${url}:`, error);
-            return { url, success: false };
+    try {
+        lastPublishResult = await PlebsNostr.publish(event);
+        if (!lastPublishResult.ok) {
+            console.warn('Event was rejected by every relay:', lastPublishResult.failed);
         }
-    });
-
-    const results = await Promise.all(publishPromises);
-    const successCount = results.filter(r => r.success).length;
-
-    return successCount > 0;
+        return lastPublishResult.ok;
+    } catch (error) {
+        console.error('Failed to publish event:', error);
+        lastPublishResult = { ok: false, accepted: [], failed: [] };
+        return false;
+    }
 }
 
 // Create note identifier from event
@@ -22349,6 +22079,7 @@ function updateHeaderHeight() {
 
 // Clean up WebSocket connections on page unload
 window.addEventListener('beforeunload', () => {
+    PlebsNostr.close();
     Object.values(relayConnections).forEach(ws => {
         if (ws.readyState === WebSocket.OPEN) {
             ws.close();
@@ -22686,13 +22417,29 @@ async function loadTrendingVideos(period = 'today') {
     } else if (period === 'week') {
         since = now - oneWeek;
     }
+    const windowHours = (period === 'week' ? oneWeek : oneDay) / 3600;
 
-    const filter = {
-        kinds: ALL_VIDEO_KINDS,
-        '#t': ['pv69420'],
-        since: since,
-        limit: 100
-    };
+    const filters = [
+        {
+            kinds: [NIP71_VIDEO_KIND, NIP71_SHORT_KIND],
+            '#t': [PLEBS_VIDEO_TAG],
+            since,
+            limit: 100
+        },
+        {
+            // Other clients' NIP-71 videos: no Plebs tag required.
+            kinds: [NIP71_VIDEO_KIND, NIP71_SHORT_KIND],
+            since,
+            limit: 100
+        },
+        {
+            // Legacy Plebs video notes.
+            kinds: [1, NIP71_VIDEO_KIND_LEGACY, NIP71_SHORT_KIND_LEGACY],
+            '#t': [PLEBS_VIDEO_TAG],
+            since,
+            limit: 50
+        }
+    ];
 
     return new Promise((resolve) => {
         const videoEvents = [];
@@ -22725,13 +22472,14 @@ async function loadTrendingVideos(period = 'today') {
         const linkedToPrimary = new Map(); // Maps any linked ID back to primary ID
 
         const processTrending = (force = false) => {
-            const now = Date.now();
-            if (!force && now - lastProcessTime < 200) {
+            const nowMs = Date.now();
+            if (!force && nowMs - lastProcessTime < 200) {
                 clearTimeout(processTimer);
                 processTimer = setTimeout(() => processTrending(true), 200);
                 return;
             }
-            lastProcessTime = now;
+            lastProcessTime = nowMs;
+            const now = Math.floor(nowMs / 1000);
 
             const newTrendingVideos = [];
             const seenVideoHashes = new Set(); // Track video hashes to prevent duplicates
@@ -22779,7 +22527,7 @@ async function loadTrendingVideos(period = 'today') {
                 const viewCount = globalViews.get(event.id) || 0;
 
                 const ageHours = (now - event.created_at) / 3600;
-                const timeWeight = Math.max(0, 24 - ageHours) / 24;
+                const timeWeight = Math.max(0, windowHours - ageHours) / windowHours;
 
                 // Updated scoring formula including comments and views
                 // Zaps (cost money, goes to creator): highest weight
@@ -22792,7 +22540,10 @@ async function loadTrendingVideos(period = 'today') {
                 const commentScore = commentCount * 0.3;
                 const viewScore = viewCount * 0.1;
                 const boostScore = (boostTotal / 1000) * 0.1; // Minimal weight - prevents gaming trending
-                const score = likeScore - (reactions.dislikes * 2) + zapScore + commentScore + viewScore + boostScore + (timeWeight * 10);
+                const plebsBoost = event.tags?.some(tag => tag[0] === 't' && tag[1] === PLEBS_VIDEO_TAG)
+                    ? PLEBS_PRIORITY
+                    : 1;
+                const score = (likeScore - (reactions.dislikes * 2) + zapScore + commentScore + viewScore + boostScore + (timeWeight * 10)) * plebsBoost;
 
                 if (score > 0) {
                     videoScores.set(event.id, score);
@@ -22806,7 +22557,18 @@ async function loadTrendingVideos(period = 'today') {
                 return scoreB - scoreA;
             });
 
-            trendingVideos = newTrendingVideos.slice(0, 12);
+            // Keep the best 12, but cap each author at two cards so one prolific
+            // account cannot fill the whole trending carousel.
+            const authorCounts = new Map();
+            const diversified = [];
+            for (const video of newTrendingVideos) {
+                const count = authorCounts.get(video.pubkey) || 0;
+                if (count >= 2) continue;
+                authorCounts.set(video.pubkey, count + 1);
+                diversified.push(video);
+                if (diversified.length >= 12) break;
+            }
+            trendingVideos = diversified;
 
             const trendingGrid = document.getElementById('trendingGrid');
             if (trendingGrid && trendingVideos.length > 0) {
@@ -22862,7 +22624,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(profileFilter, (profileEvent) => {
+                    queryEvents(profileFilter, (profileEvent) => {
                         try {
                             const profile = JSON.parse(profileEvent.content);
                             profilesLoaded++;
@@ -22923,7 +22685,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(reactionFilter, (reactionEvent) => {
+                    queryEvents(reactionFilter, (reactionEvent) => {
                         const reactionVideoId = reactionEvent.tags.find(tag => tag[0] === 'e')?.[1];
                         if (!reactionVideoId || !allLinkedIds.has(reactionVideoId)) return;
 
@@ -22997,7 +22759,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(zapFilter, (zapEvent) => {
+                    queryEvents(zapFilter, (zapEvent) => {
                         try {
                             const zapVideoId = zapEvent.tags.find(tag => tag[0] === 'e')?.[1];
                             if (!zapVideoId || !allLinkedIds.has(zapVideoId)) return;
@@ -23073,7 +22835,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(boostFilter, (boostEvent) => {
+                    queryEvents(boostFilter, (boostEvent) => {
                         try {
                             const boostVideoId = boostEvent.tags.find(tag => tag[0] === 'e')?.[1];
                             if (!boostVideoId || !allLinkedIds.has(boostVideoId)) return;
@@ -23146,7 +22908,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(commentFilter, (commentEvent) => {
+                    queryEvents(commentFilter, (commentEvent) => {
                         const commentVideoId = commentEvent.tags.find(tag => tag[0] === 'e')?.[1];
                         if (!commentVideoId || !allLinkedIds.has(commentVideoId)) return;
 
@@ -23200,7 +22962,7 @@ async function loadTrendingVideos(period = 'today') {
                 };
 
                 await new Promise((resolve) => {
-                    requestEventsStream(viewFilter, (viewEvent) => {
+                    queryEvents(viewFilter, (viewEvent) => {
                         const viewVideoId = viewEvent.tags.find(tag => tag[0] === 'e')?.[1];
                         if (!viewVideoId || !allLinkedIds.has(viewVideoId)) return;
 
@@ -23231,9 +22993,11 @@ async function loadTrendingVideos(period = 'today') {
         };
 
         let videoCount = 0;
-        requestEventsStream(filter, (event) => {
+        const seenAddresses = new Set();
+        queryEvents(filters, (event) => {
             const tags = event.tags || [];
-            if (tags.some(tag => tag[0] === 'x') && !processedVideos.has(event.id)) {
+            const hasMedia = tags.some(tag => tag[0] === 'x' || tag[0] === 'imeta' || tag[0] === 'url');
+            if (hasMedia && !processedVideos.has(event.id)) {
                 processedVideos.add(event.id);
                 allEvents.set(event.id, event);
 
@@ -23248,6 +23012,13 @@ async function loadTrendingVideos(period = 'today') {
                     return;
                 }
 
+                // One card per addressable coordinate, even when relays returned
+                // different versions with different event IDs.
+                const dTag = tags.find(tag => tag[0] === 'd')?.[1] || '';
+                const address = `${event.kind}:${event.pubkey}:${dTag}`;
+                if (seenAddresses.has(address)) return;
+                seenAddresses.add(address);
+
                 videoEvents.push(event);
                 videoCount++;
 
@@ -23261,6 +23032,11 @@ async function loadTrendingVideos(period = 'today') {
             if (videoEvents.length > 0) {
                 // Initialize linked event maps for merging
                 initializeLinkedEventMaps();
+
+                // Fetch the authors' profiles so trending cards do not show
+                // "User abc123" while the metrics load.
+                const authorPubkeys = [...new Set(videoEvents.map((event) => event.pubkey))];
+                queryProfiles(authorPubkeys).then(() => processTrending(true)).catch(() => { });
 
                 // Load all metrics in parallel
                 loadReactions();
@@ -24054,15 +23830,14 @@ async function loadLiveNowSection() {
     // Show 3 cards on tablet, 4 on desktop
     const maxInitialCards = isTablet ? 3 : 4;
 
-    const filter = {
-        kinds: [NIP53_LIVE_EVENT_KIND],
-        '#t': ['pv69420'],
-        limit: 50
-    };
+    const filters = [
+        { kinds: [NIP53_LIVE_EVENT_KIND], '#t': [PLEBS_VIDEO_TAG], limit: 50 },
+        { kinds: [NIP53_LIVE_EVENT_KIND], limit: 50 }
+    ];
 
     const liveStreams = [];
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filters, (event) => {
         const liveData = parseLiveEvent(event);
         if (liveData && isLiveStreamActive(liveData)) {
             liveStreams.push({ event, liveData });
@@ -24182,7 +23957,6 @@ async function refreshRecommendedSectionGrid() {
 
         const videoFilter = {
             kinds: ALL_VIDEO_KINDS,
-            '#t': ['pv69420'],
             ids: recommendedIds
         };
 
@@ -24246,7 +24020,7 @@ async function refreshRecommendedSectionGrid() {
         };
 
         // Stream events and render progressively
-        requestEventsStream(videoFilter, (event) => {
+        queryEvents(videoFilter, (event) => {
             allEvents.set(event.id, event);
 
             // Remove any legacy counterpart that was already added (handles race condition)
@@ -24314,7 +24088,6 @@ async function loadShortsSection() {
 
     const filter = {
         kinds: [NIP71_SHORT_KIND, NIP71_SHORT_KIND_LEGACY],
-        '#t': ['pv69420'],
         limit: cardsPerRow * 3 // Fetch enough for 3 rows
     };
 
@@ -24344,7 +24117,7 @@ async function loadShortsSection() {
     };
 
     return new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Parse the event
             const videoData = parseNip71VideoEvent(event);
             if (!videoData) return;
@@ -24469,10 +24242,6 @@ function createShortCard(event, profile, reactions, showOwnerActions = false) {
     const isNSFW = isVideoNSFW(event);
     const isRatioed = isVideoRatioed(reactions || {});
 
-    // Track whether profile has been checked
-    const profileChecked = profileCache.has(event.pubkey);
-    const isSuspiciousProfile = profileChecked && (!profile || !avatarUrl || !nip05);
-
     // Get boost data from cache
     const boostAmount = boostsCache.get(event.id) || 0;
     const boostLevel = getBoostLevel(boostAmount);
@@ -24483,7 +24252,7 @@ function createShortCard(event, profile, reactions, showOwnerActions = false) {
     const showNSFWOverlay = !isOwnVideo && isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own videos)
     const isReportedByFollowsCheck = !isOwnVideo && isReportedByFollowsSync(event.id, event.pubkey);
-    const showCommunityWarning = !isOwnVideo && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
+    const showCommunityWarning = !isOwnVideo && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
     const showBlurred = showNSFWOverlay || showCommunityWarning;
     const overlayType = showNSFWOverlay ? 'nsfw' : 'ratioed';
 
@@ -24704,12 +24473,12 @@ async function loadFeaturedTopics() {
 
         const filter = {
             kinds: ALL_VIDEO_KINDS,
-            '#t': ['pv69420'],
+            '#t': [topic.tag],
             limit: 200
         };
 
         // Stream events and render progressively
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Check if video has this tag
             const tags = event.tags || [];
             const hasTag = tags.some(t => t[0] === 't' && t[1].toLowerCase() === topic.tag);
@@ -24773,12 +24542,18 @@ async function loadLatestVideosSection() {
     // Show 9 cards on tablet, 20 on desktop
     const videosToDisplay = isTablet ? 9 : 20;
 
-    // Include both videos AND live streams
-    const filter = {
-        kinds: [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND],
-        limit: 200, // Load more for expansion
-        '#t': ['pv69420']
-    };
+    // Include both videos AND live streams, from Plebs and other clients.
+    const filters = [
+        {
+            kinds: [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND],
+            '#t': [PLEBS_VIDEO_TAG],
+            limit: 200
+        },
+        {
+            kinds: [NIP71_VIDEO_KIND, NIP71_SHORT_KIND, NIP53_LIVE_EVENT_KIND],
+            limit: 100
+        }
+    ];
 
     const videos = [];
     const liveStreamData = new Map(); // Map event.id -> parsed liveData
@@ -24897,8 +24672,8 @@ async function loadLatestVideosSection() {
         }
     };
 
-    // Stream events and render progressively
-    requestEventsStream(filter, (event) => {
+    // Query and render the merged Plebs + general result.
+    queryEvents(filters, (event) => {
         allEvents.set(event.id, event);
 
         // Remove any legacy counterpart that was already added (handles race condition)
@@ -25109,7 +24884,7 @@ async function loadFollowing() {
 
         let followingList = [];
         await new Promise((resolve) => {
-            requestEventsStream(followingFilter, (event) => {
+            queryEvents(followingFilter, (event) => {
                 const pTags = event.tags.filter(tag => tag[0] === 'p');
                 followingList = pTags.map(tag => tag[1]);
             }, resolve);
@@ -25336,7 +25111,7 @@ async function loadFollowing() {
             };
 
             await new Promise((resolve) => {
-                requestEventsStream(profileFilter, (profileEvent) => {
+                queryEvents(profileFilter, (profileEvent) => {
                     try {
                         const profile = JSON.parse(profileEvent.content);
                         profileCache.set(profileEvent.pubkey, profile);
@@ -25613,14 +25388,13 @@ async function loadFollowing() {
             const videoFilter = {
                 kinds: ALL_VIDEO_KINDS,
                 authors: authorBatch,
-                '#t': ['pv69420'],
                 limit: 100
             };
 
             await new Promise((resolve) => {
-                requestEventsStream(videoFilter, (event) => {
+                queryEvents(videoFilter, (event) => {
                     const tags = event.tags || [];
-                    if (!tags.some(tag => tag[0] === 'x')) return;
+                    if (!hasRenderableMedia(event)) return;
 
                     if (seenVideoIds.has(event.id)) return;
                     seenVideoIds.add(event.id);
@@ -25680,12 +25454,11 @@ async function loadFollowing() {
             const liveFilter = {
                 kinds: [NIP53_LIVE_EVENT_KIND],
                 authors: authorBatch,
-                '#t': ['pv69420'],
                 limit: 50
             };
 
             await new Promise((resolve) => {
-                requestEventsStream(liveFilter, (event) => {
+                queryEvents(liveFilter, (event) => {
                     if (seenLiveIds.has(event.id)) return;
                     seenLiveIds.add(event.id);
 
@@ -25803,8 +25576,7 @@ async function loadMyVideos() {
     // Include all video kinds (kind 1 legacy, NIP-71 addressable, and NIP-71 legacy)
     const filter = {
         kinds: ALL_VIDEO_KINDS,
-        authors: [currentUser.pubkey],
-        '#t': ['pv69420']
+        authors: [currentUser.pubkey]
     };
 
     await displayVideosStreamWithDrafts(t('pageTitle.myVideos'), filter);
@@ -25821,7 +25593,6 @@ async function loadMyLiveStreams() {
     const filter = {
         kinds: [NIP53_LIVE_EVENT_KIND],
         authors: [currentUser.pubkey],
-        '#t': ['pv69420'],
         limit: 50
     };
 
@@ -25830,7 +25601,7 @@ async function loadMyLiveStreams() {
     const profile = profileCache.get(currentUser.pubkey) || await fetchUserProfile(currentUser.pubkey);
 
     await new Promise(resolve => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const liveData = parseLiveEvent(event);
             if (liveData) {
                 const dTag = liveData.dTag;
@@ -26146,7 +25917,7 @@ async function displayVideosStreamWithDrafts(title, filter) {
 
         await Promise.all(chunks.map(async (chunk) => {
             const filter = { kinds: [0], authors: chunk };
-            await requestEventsStream(filter, (profileEvent) => {
+            await queryEvents(filter, (profileEvent) => {
                 try {
                     const profile = JSON.parse(profileEvent.content);
                     profileCache.set(profileEvent.pubkey, profile);
@@ -26167,9 +25938,9 @@ async function displayVideosStreamWithDrafts(title, filter) {
         await loadReactionsForVideos(videoIds);
     };
 
-    await requestEventsStream(filter, (event) => {
+    await queryEvents(filter, (event) => {
         const tags = event.tags || [];
-        if (!tags.some(tag => tag[0] === 'x')) return;
+        if (!hasRenderableMedia(event)) return;
 
         allEvents.set(event.id, event);
 
@@ -26480,7 +26251,6 @@ async function fetchUserVideos(pubkey) {
     const filter = {
         kinds: ALL_VIDEO_KINDS,
         authors: [pubkey],
-        '#t': ['pv69420'],
         limit: 500
     };
 
@@ -26488,7 +26258,7 @@ async function fetchUserVideos(pubkey) {
     const seenDTags = new Set();
 
     await new Promise(resolve => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Skip shorts
             if (isNip71ShortKind(event.kind)) return;
             if (!event.tags?.some(tag => tag[0] === 'x')) return;
@@ -26513,9 +26283,8 @@ async function fetchUserVideos(pubkey) {
 // Fetch user's shorts
 async function fetchUserShorts(pubkey) {
     const filter = {
-        kinds: [NIP71_SHORT_KIND],
+        kinds: [NIP71_SHORT_KIND, NIP71_SHORT_KIND_LEGACY],
         authors: [pubkey],
-        '#t': ['pv69420'],
         limit: 500
     };
 
@@ -26523,7 +26292,7 @@ async function fetchUserShorts(pubkey) {
     const seenDTags = new Set();
 
     await new Promise(resolve => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             if (!event.tags?.some(tag => tag[0] === 'x')) return;
 
             const dTag = event.tags?.find(t => t[0] === 'd')?.[1];
@@ -26545,14 +26314,13 @@ async function fetchUserLiveStreams(pubkey) {
     const filter = {
         kinds: [NIP53_LIVE_EVENT_KIND],
         authors: [pubkey],
-        '#t': ['pv69420'],
         limit: 100
     };
 
     const streamsByDTag = new Map();
 
     await new Promise(resolve => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const liveData = parseLiveEvent(event);
             if (liveData) {
                 const dTag = liveData.dTag;
@@ -26699,7 +26467,7 @@ async function fetchBatchViewCountsWithTimestamps(eventIds, sinceTimestamp, peri
             let oldestTimestamp = until;
 
             await new Promise(resolve => {
-                requestEventsStream(filter, (event) => {
+                queryEvents(filter, (event) => {
                     if (seenEvents.has(event.id)) return;
                     seenEvents.add(event.id);
                     eventCount++;
@@ -26785,7 +26553,7 @@ async function fetchBatchReactionsWithTime(eventIds, sinceTimestamp) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenEvents.has(event.id)) return;
                 seenEvents.add(event.id);
                 eventCount++;
@@ -26867,7 +26635,7 @@ async function fetchBatchZapsWithTime(eventIds, sinceTimestamp) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenZaps.has(event.id)) return;
                 seenZaps.add(event.id);
                 eventCount++;
@@ -26957,7 +26725,7 @@ async function fetchBatchBoostsWithTime(eventIds, sinceTimestamp) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenBoosts.has(event.id)) return;
                 seenBoosts.add(event.id);
                 eventCount++;
@@ -27037,7 +26805,7 @@ async function fetchBatchSharesWithTime(eventIds, sinceTimestamp) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 eventCount++;
 
                 if (event.created_at < oldestTimestamp) {
@@ -27120,7 +26888,7 @@ async function fetchBatchCommentsWithTime(eventIds, sinceTimestamp) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenComments.has(event.id)) return;
                 seenComments.add(event.id);
                 eventCount++;
@@ -27164,7 +26932,7 @@ async function fetchBatchCommentsWithTime(eventIds, sinceTimestamp) {
             let oldestTimestamp = until;
 
             await new Promise(resolve => {
-                requestEventsStream(chatFilter, (event) => {
+                queryEvents(chatFilter, (event) => {
                     if (seenComments.has(event.id)) return;
                     seenComments.add(event.id);
                     eventCount++;
@@ -27233,7 +27001,7 @@ async function fetchFollowerGrowthData(channelPubkey, periodDays = 30) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenFollows.has(event.id)) return;
                 seenFollows.add(event.id);
                 eventCount++;
@@ -27276,7 +27044,7 @@ async function fetchFollowerGrowthData(channelPubkey, periodDays = 30) {
         let oldestTimestamp = until;
 
         await new Promise(resolve => {
-            requestEventsStream(filter, (event) => {
+            queryEvents(filter, (event) => {
                 if (seenUnfollows.has(event.id)) return;
                 seenUnfollows.add(event.id);
                 eventCount++;
@@ -28192,10 +27960,10 @@ async function loadTag(tag) {
     const shortsGrid = document.getElementById('tagShortsGrid');
     const shortsSection = document.getElementById('tagShortsSection');
 
-    // Fetch all videos and live streams for this tag
+    // Fetch videos and live streams carrying the tag, from any client.
     const filter = {
         kinds: [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND],
-        '#t': ['pv69420'],
+        '#t': [normalizedTag],
         limit: 500
     };
 
@@ -28232,7 +28000,7 @@ async function loadTag(tag) {
 
         await Promise.all(chunks.map(async (chunk) => {
             const profileFilter = { kinds: [0], authors: chunk };
-            await requestEventsStream(profileFilter, (profileEvent) => {
+            await queryEvents(profileFilter, (profileEvent) => {
                 try {
                     const profile = JSON.parse(profileEvent.content);
                     profileCache.set(profileEvent.pubkey, profile);
@@ -28253,7 +28021,7 @@ async function loadTag(tag) {
         await loadReactionsForVideos(videoIds);
     };
 
-    await requestEventsStream(filter, (event) => {
+    await queryEvents(filter, (event) => {
         const tags = event.tags || [];
 
         // Handle live streams separately
@@ -28294,7 +28062,7 @@ async function loadTag(tag) {
         }
 
         // Regular video handling
-        if (!tags.some(tag => tag[0] === 'x')) return;
+        if (!hasRenderableMedia(event)) return;
         if (!tagFilter(event)) return;
 
         allEvents.set(event.id, event);
@@ -29002,7 +28770,6 @@ async function fetchAuthorVideoCount(pubkey) {
         const filter = {
             kinds: ALL_VIDEO_KINDS,
             authors: [pubkey],
-            '#t': ['pv69420'],
             until: oldestTimestamp,
             limit: batchSize
         };
@@ -29013,9 +28780,9 @@ async function fetchAuthorVideoCount(pubkey) {
             await new Promise((resolve) => {
                 const timeout = setTimeout(() => resolve(), 5000); // 5s per batch
 
-                requestEventsStream(filter, (event) => {
+                queryEvents(filter, (event) => {
                     const tags = event.tags || [];
-                    if (tags.some(tag => tag[0] === 'x') && !videoIds.has(event.id)) {
+                    if (hasRenderableMedia(event) && !videoIds.has(event.id)) {
                         videoIds.add(event.id);
                         batchEvents.push(event);
                     }
@@ -29077,7 +28844,7 @@ async function fetchAuthorFollowerCount(pubkey) {
             await new Promise((resolve) => {
                 const timeout = setTimeout(() => resolve(), 8000); // 8s per batch
 
-                requestEventsStream(filter, (event) => {
+                queryEvents(filter, (event) => {
                     if (!followers.has(event.pubkey)) {
                         followers.add(event.pubkey);
                         batchEvents.push(event);
@@ -29244,7 +29011,7 @@ async function isFollowing(pubkey) {
 
     let following = false;
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const pTags = event.tags.filter(tag => tag[0] === 'p');
             following = pTags.some(tag => tag[1] === pubkey);
         }, resolve);
@@ -29273,7 +29040,7 @@ async function followUser(pubkey) {
         let currentRelayTags = [];
 
         await new Promise((resolve) => {
-            requestEventsStream(followingFilter, (event) => {
+            queryEvents(followingFilter, (event) => {
                 currentFollowingTags = event.tags.filter(tag => tag[0] === 'p');
                 currentRelayTags = event.tags.filter(tag => tag[0] === 'r');
             }, resolve);
@@ -29323,7 +29090,7 @@ async function unfollowUser(pubkey) {
         let currentRelayTags = [];
 
         await new Promise((resolve) => {
-            requestEventsStream(followingFilter, (event) => {
+            queryEvents(followingFilter, (event) => {
                 currentFollowingTags = event.tags.filter(tag => tag[0] === 'p');
                 currentRelayTags = event.tags.filter(tag => tag[0] === 'r');
             }, resolve);
@@ -29395,7 +29162,7 @@ async function fetchMuteList() {
     };
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             mutedUsersCache.clear();
             const pTags = event.tags.filter(tag => tag[0] === 'p');
             pTags.forEach(tag => mutedUsersCache.add(tag[1]));
@@ -29559,7 +29326,7 @@ async function muteUser(pubkey) {
         let currentMuteTags = [];
 
         await new Promise((resolve) => {
-            requestEventsStream(muteFilter, (event) => {
+            queryEvents(muteFilter, (event) => {
                 currentMuteTags = event.tags.filter(tag => tag[0] === 'p');
             }, resolve);
         });
@@ -29615,7 +29382,7 @@ async function unmuteUser(pubkey) {
         let currentMuteTags = [];
 
         await new Promise((resolve) => {
-            requestEventsStream(muteFilter, (event) => {
+            queryEvents(muteFilter, (event) => {
                 currentMuteTags = event.tags.filter(tag => tag[0] === 'p');
             }, resolve);
         });
@@ -29710,7 +29477,7 @@ async function fetchUserFollows() {
     };
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             userFollowsCache.clear();
             const pTags = event.tags.filter(tag => tag[0] === 'p');
             pTags.forEach(tag => userFollowsCache.add(tag[1]));
@@ -29739,7 +29506,7 @@ async function fetchReportsForEvent(eventId) {
     const reporters = new Set();
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             reporters.add(event.pubkey);
         }, resolve);
     });
@@ -29764,7 +29531,7 @@ async function fetchReportsForPubkey(pubkey) {
     const reporters = new Set();
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             // Only count reports that specifically target this pubkey (not just mentions)
             const pTags = event.tags.filter(t => t[0] === 'p' && t[1] === pubkey);
             if (pTags.length > 0) {
@@ -29882,7 +29649,7 @@ async function fetchReportsForEvents(eventIds) {
     };
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const eTags = event.tags.filter(t => t[0] === 'e');
             eTags.forEach(tag => {
                 const eventId = tag[1];
@@ -29910,7 +29677,7 @@ async function fetchReportsForPubkeys(pubkeys) {
     };
 
     await new Promise((resolve) => {
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             const pTags = event.tags.filter(t => t[0] === 'p');
             pTags.forEach(tag => {
                 const pubkey = tag[1];
@@ -30274,8 +30041,7 @@ async function loadProfile(pubkey) {
 
         const filter = {
             kinds: ALL_VIDEO_KINDS,
-            authors: [pubkey],
-            '#t': ['pv69420']
+            authors: [pubkey]
         };
 
         const videoGrid = document.getElementById('profileVideoGrid');
@@ -30286,9 +30052,9 @@ async function loadProfile(pubkey) {
         const reactionQueue = new Set();
         let reactionTimer = null;
 
-        await requestEventsStream(filter, (event) => {
+        await queryEvents(filter, (event) => {
             const tags = event.tags || [];
-            if (!tags.some(tag => tag[0] === 'x')) return;
+            if (!hasRenderableMedia(event)) return;
 
             allEvents.set(event.id, event);
 
@@ -30375,7 +30141,6 @@ async function loadProfile(pubkey) {
         const liveFilter = {
             kinds: [NIP53_LIVE_EVENT_KIND],
             authors: [pubkey],
-            '#t': ['pv69420'],
             limit: 50
         };
 
@@ -30383,7 +30148,7 @@ async function loadProfile(pubkey) {
         const liveSection = document.getElementById('profileLiveSection');
         const liveEvents = [];
 
-        await requestEventsStream(liveFilter, (event) => {
+        await queryEvents(liveFilter, (event) => {
             const liveData = parseLiveEvent(event);
             if (!liveData) return;
 
@@ -30795,7 +30560,7 @@ async function performSearch(query) {
                 authors: chunk
             };
 
-            await requestEventsStream(filter, (profileEvent) => {
+            await queryEvents(filter, (profileEvent) => {
                 try {
                     const profile = JSON.parse(profileEvent.content);
                     profileCache.set(profileEvent.pubkey, profile);
@@ -30858,7 +30623,7 @@ async function performSearch(query) {
     const seenPubkeys = new Set();
 
     // Fetch user profiles using NIP-50 search
-    const userSearchPromise = requestEventsStream(userFilter, (profileEvent) => {
+    const userSearchPromise = queryEvents(userFilter, (profileEvent) => {
         try {
             if (seenPubkeys.has(profileEvent.pubkey)) return;
             seenPubkeys.add(profileEvent.pubkey);
@@ -30882,7 +30647,6 @@ async function performSearch(query) {
 
     const filter = {
         kinds: [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND],
-        '#t': ['pv69420'],
         limit: 200
     };
 
@@ -30901,7 +30665,7 @@ async function performSearch(query) {
         });
     };
 
-    await requestEventsStream(filter, (event) => {
+    await queryEvents(filter, (event) => {
         const tags = event.tags || [];
 
         // Handle live streams separately
@@ -30948,7 +30712,7 @@ async function performSearch(query) {
         }
 
         // Regular video handling
-        if (!tags.some(tag => tag[0] === 'x')) return;
+        if (!hasRenderableMedia(event)) return;
 
         if (!matchesSearch(event)) return;
 
@@ -31059,7 +30823,7 @@ async function fetchVideoEvent(eventId) {
             ids: [eventId]
         };
 
-        requestEventsStream(idFilter, (event) => {
+        queryEvents(idFilter, (event) => {
             if (!found && event.id === eventId) {
                 // Verify it's a video event
                 if (isVideoEvent(event)) {
@@ -31084,10 +30848,10 @@ async function fetchVideoEventByDTag(pubkey, dTag) {
             kinds: [NIP71_VIDEO_KIND, NIP71_SHORT_KIND, NIP71_VIDEO_KIND_LEGACY, NIP71_SHORT_KIND_LEGACY],
             authors: [pubkey],
             '#d': [dTag],
-            '#t': ['pv69420']
+            limit: 5
         };
 
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             if (!found) {
                 found = true;
                 allEvents.set(event.id, event);
@@ -32252,7 +32016,7 @@ async function loadComments(eventIds) {
         };
 
         // Stream comments and render progressively
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             comments.push(event);
             allEvents.set(event.id, event);
             scheduleRender();
@@ -32277,7 +32041,7 @@ async function loadComments(eventIds) {
 
                 Promise.all(commentIdBatches.map(batch =>
                     new Promise(resolve => {
-                        requestEventsStream({ kinds: [7], '#e': batch }, (event) => {
+                        queryEvents({ kinds: [7], '#e': batch }, (event) => {
                             const targetId = event.tags.find(t => t[0] === 'e')?.[1];
                             if (targetId && commentIds.includes(targetId)) {
                                 if (!commentReactions.has(targetId)) {
@@ -32304,7 +32068,7 @@ async function loadComments(eventIds) {
                 // Load zaps for comments in background
                 Promise.all(commentIdBatches.map(batch =>
                     new Promise(resolve => {
-                        requestEventsStream({ kinds: [9735], '#e': batch }, (event) => {
+                        queryEvents({ kinds: [9735], '#e': batch }, (event) => {
                             try {
                                 const targetId = event.tags.find(t => t[0] === 'e')?.[1];
                                 if (targetId && commentIds.includes(targetId)) {
@@ -35388,12 +35152,6 @@ function createVideoCard(event, profile, reactions, isTrending = false, trending
 
     const cardId = `video-card-${event.id}`;
     // Track whether profile has been checked - with progressive rendering,
-    // we render before profile loads. Warning should only show after profile check.
-    // profileChecked means we've attempted to load the profile (even if it returned null)
-    const profileChecked = profileCache.has(event.pubkey);
-    // Suspicious if: profile was checked AND (no profile OR missing avatar/nip05)
-    const isSuspiciousProfile = profileChecked && (!profile || !avatarUrl || !nip05);
-
     // Get boost data from cache
     const boostAmount = boostsCache.get(event.id) || 0;
     const boostLevel = getBoostLevel(boostAmount);
@@ -35404,13 +35162,13 @@ function createVideoCard(event, profile, reactions, isTrending = false, trending
     const showNSFWOverlay = !isOwnVideo && isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own videos)
     const isReportedByFollowsCheck = !isOwnVideo && isReportedByFollowsSync(event.id, event.pubkey);
-    const showCommunityWarning = !isOwnVideo && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
+    const showCommunityWarning = !isOwnVideo && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
     const showBlurred = showNSFWOverlay || showCommunityWarning;
 
     // NSFW takes precedence
     const overlayType = showNSFWOverlay ? 'nsfw' : 'ratioed';
 
-    if (isTrending && (isRatioed || isSuspiciousProfile)) {
+    if (isTrending && isRatioed) {
         return '';
     }
 
@@ -35651,8 +35409,9 @@ function applyValidationToCard(card, isSuspiciousProfile) {
         applyNip05Checkmark(nip05El, cached.nip05Valid);
     }
 
-    // Remove trending cards with suspicious profiles
-    if (isTrending && (isRatioed || isSuspiciousProfile)) {
+    // Remove trending cards that are actively ratioed. A missing NIP-05 or
+    // avatar is not enough to hide a video from another client.
+    if (isTrending && isRatioed) {
         // Track removed ID for filtering
         trendingRemovedIds.add(eventId);
         card.remove();
@@ -35689,7 +35448,7 @@ function applyValidationToCard(card, isSuspiciousProfile) {
     const shouldShowNSFWOverlay = isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own videos)
     const isReportedByFollowsCheck = pubkey && currentUser?.pubkey !== pubkey && isReportedByFollowsSync(eventId, pubkey);
-    const shouldShowCommunityWarning = (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(eventId) && !shouldSkipCommunityWarning();
+    const shouldShowCommunityWarning = (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(eventId) && !shouldSkipCommunityWarning();
     const needsOverlay = shouldShowNSFWOverlay || shouldShowCommunityWarning;
     const overlayType = shouldShowNSFWOverlay ? 'nsfw' : 'ratioed';
 
@@ -35764,7 +35523,10 @@ async function validateVideoCard(eventId, pubkey, profile, reactions, isTrending
         nip05 ? validateNip05(nip05, pubkey) : Promise.resolve(false)
     ]);
 
-    const isSuspiciousProfile = !avatarValid || !nip05Valid;
+    // Missing NIP-05 alone is common on other clients and must not hide a
+    // creator. Only treat a profile as suspicious when both the avatar and the
+    // NIP-05 identifier are absent or invalid.
+    const isSuspiciousProfile = !avatarValid && !nip05Valid;
 
     // Cache the validation result for this pubkey
     profileValidationCache.set(pubkey, {
@@ -36938,7 +36700,7 @@ function startStreamCountdown(startTime) {
 async function fetchLiveEvent(eventId) {
     return new Promise((resolve) => {
         let found = false;
-        requestEventsStream({ kinds: [NIP53_LIVE_EVENT_KIND], ids: [eventId] }, (event) => {
+        queryEvents({ kinds: [NIP53_LIVE_EVENT_KIND], ids: [eventId] }, (event) => {
             if (!found) {
                 found = true;
                 allEvents.set(event.id, event);
@@ -37007,7 +36769,7 @@ async function loadLiveChat(eventId, pubkey, dTag) {
     };
 
     // Load existing messages
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         // Track participant immediately (before async profile fetch in addChatMessage)
         currentLiveChat.chatParticipants.set(event.pubkey, event.created_at);
         addChatMessage(event, chatContainer);
@@ -37037,7 +36799,7 @@ async function loadLiveChat(eventId, pubkey, dTag) {
     });
 
     // Load zaps and display as notifications
-    requestEventsStream(zapFilter, (event) => {
+    queryEvents(zapFilter, (event) => {
         addZapNotification(event, chatContainer, false);
     });
 
@@ -37088,7 +36850,7 @@ function setupLiveChatSubscription(aTagValue, chatContainer, eventId) {
     };
 
     // Use persistent subscription for real-time chat messages (doesn't close after EOSE)
-    currentLiveChat.messageSubscription = subscribePersistent(messageFilter, (event) => {
+    currentLiveChat.messageSubscription = subscribeEvents(messageFilter, (event) => {
         // Check for duplicates
         if (!currentLiveChat.messages.some(m => m.id === event.id)) {
             addChatMessage(event, chatContainer, true);
@@ -37096,12 +36858,12 @@ function setupLiveChatSubscription(aTagValue, chatContainer, eventId) {
     });
 
     // Use persistent subscription for real-time zaps
-    currentLiveChat.zapSubscription = subscribePersistent(zapFilter, (event) => {
+    currentLiveChat.zapSubscription = subscribeEvents(zapFilter, (event) => {
         addZapNotification(event, chatContainer, true);
     });
 
     // Use persistent subscription for real-time reactions on the live stream
-    currentLiveChat.reactionSubscription = subscribePersistent(reactionFilter, (event) => {
+    currentLiveChat.reactionSubscription = subscribeEvents(reactionFilter, (event) => {
         // Update live stream like/dislike counts in real-time
         const likeCount = document.querySelector(`.live-like-count[data-event-id="${eventId}"]`);
         const dislikeCount = document.querySelector(`.live-dislike-count[data-event-id="${eventId}"]`);
@@ -37120,7 +36882,7 @@ function setupLiveChatSubscription(aTagValue, chatContainer, eventId) {
     });
 
     // Use persistent subscription for real-time viewer presence updates
-    currentLiveChat.viewerSubscription = subscribePersistent(viewerFilter, (event) => {
+    currentLiveChat.viewerSubscription = subscribeEvents(viewerFilter, (event) => {
         // When a new viewer presence event comes in, refresh the viewer count
         loadLiveViewers(eventId);
     });
@@ -37133,7 +36895,7 @@ function setupLiveChatSubscription(aTagValue, chatContainer, eventId) {
         since: currentLiveChat.subscriptionStartTime
     };
 
-    currentLiveChat.liveEventSubscription = subscribePersistent(liveEventFilter, (event) => {
+    currentLiveChat.liveEventSubscription = subscribeEvents(liveEventFilter, (event) => {
         handleLiveEventUpdate(event, eventId);
     });
 
@@ -37345,7 +37107,7 @@ function refreshLiveChatMessages(aTagValue, chatContainer, eventId) {
         since: lastMessageTime - 5 // 5 second buffer
     };
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         if (!currentLiveChat.messages.some(m => m.id === event.id)) {
             addChatMessage(event, chatContainer, true);
         }
@@ -37379,7 +37141,7 @@ function refreshChatMessageReactionsAndZaps() {
         limit: 500
     };
 
-    requestEventsStream(reactionFilter, (event) => {
+    queryEvents(reactionFilter, (event) => {
         const eTag = event.tags.find(t => t[0] === 'e');
         if (eTag && reactionsPerMessage.has(eTag[1])) {
             const data = reactionsPerMessage.get(eTag[1]);
@@ -37406,7 +37168,7 @@ function refreshChatMessageReactionsAndZaps() {
         limit: 500
     };
 
-    requestEventsStream(zapFilter, (event) => {
+    queryEvents(zapFilter, (event) => {
         const eTag = event.tags.find(t => t[0] === 'e');
         if (eTag && zapsPerMessage.has(eTag[1])) {
             const bolt11Tag = event.tags.find(t => t[0] === 'bolt11');
@@ -37775,7 +37537,7 @@ async function loadChatMessageReactions(eventId) {
     let zapAmount = 0;
 
     // Load reactions
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         if (event.content === '+' || event.content === '👍') {
             likes++;
         } else if (event.content === '-' || event.content === '👎') {
@@ -37814,7 +37576,7 @@ async function loadChatMessageReactions(eventId) {
     });
 
     // Load zaps
-    requestEventsStream(zapFilter, (event) => {
+    queryEvents(zapFilter, (event) => {
         const bolt11Tag = event.tags.find(t => t[0] === 'bolt11');
         if (bolt11Tag && bolt11Tag[1]) {
             const amount = extractAmountFromBolt11(bolt11Tag[1]);
@@ -38126,7 +37888,7 @@ async function loadLiveViewers(eventId) {
             limit: 500
         };
 
-        requestEventsStream(filter, (viewerEvent) => {
+        queryEvents(filter, (viewerEvent) => {
             // Only count viewers who updated within timeout window
             if (viewerEvent.created_at >= cutoffTime) {
                 viewers.add(viewerEvent.pubkey);
@@ -38177,7 +37939,7 @@ async function loadLiveStreamCardViewers(eventId) {
             limit: 500
         };
 
-        requestEventsStream(filter, (viewerEvent) => {
+        queryEvents(filter, (viewerEvent) => {
             // Only count viewers who updated within timeout window
             if (viewerEvent.created_at >= cutoffTime) {
                 viewers.add(viewerEvent.pubkey);
@@ -38226,7 +37988,7 @@ async function loadLiveStreamCardsViewers(eventIds) {
             limit: 1000
         };
 
-        requestEventsStream(filter, (viewerEvent) => {
+        queryEvents(filter, (viewerEvent) => {
             // Only count viewers who updated within timeout window
             if (viewerEvent.created_at < cutoffTime) return;
 
@@ -38433,13 +38195,12 @@ async function loadLiveFeed() {
     const scheduledStreams = [];
     const pastStreams = [];
 
-    const filter = {
-        kinds: [NIP53_LIVE_EVENT_KIND],
-        '#t': ['pv69420'],
-        limit: 100
-    };
+    const filters = [
+        { kinds: [NIP53_LIVE_EVENT_KIND], '#t': [PLEBS_VIDEO_TAG], limit: 100 },
+        { kinds: [NIP53_LIVE_EVENT_KIND], limit: 100 }
+    ];
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filters, (event) => {
         const liveData = parseLiveEvent(event);
         if (!liveData) return;
 
@@ -38454,6 +38215,14 @@ async function loadLiveFeed() {
         // Update live count
         document.getElementById('live-count').textContent = `${liveStreams.length} live`;
 
+        // Fetch all streamer profiles in one batch instead of one request per card.
+        const allStreamEvents = [
+            ...liveStreams,
+            ...scheduledStreams,
+            ...pastStreams.slice(0, 12),
+        ];
+        const profiles = await queryProfiles(allStreamEvents.map(({ event }) => event.pubkey));
+
         // Render live streams
         const liveNowGrid = document.getElementById('live-now-grid');
         if (liveStreams.length === 0) {
@@ -38462,7 +38231,7 @@ async function loadLiveFeed() {
             liveNowGrid.innerHTML = '';
             const liveEventIds = [];
             for (const { event, liveData } of liveStreams) {
-                const profile = await fetchUserProfile(event.pubkey);
+                const profile = profiles.get(event.pubkey) || null;
                 const card = createLiveStreamCard(event, liveData, profile);
                 liveNowGrid.insertAdjacentHTML('beforeend', card);
                 liveEventIds.push(event.id);
@@ -38481,7 +38250,7 @@ async function loadLiveFeed() {
             scheduledStreams.sort((a, b) => a.liveData.starts - b.liveData.starts);
 
             for (const { event, liveData } of scheduledStreams) {
-                const profile = await fetchUserProfile(event.pubkey);
+                const profile = profiles.get(event.pubkey) || null;
                 const card = createScheduledStreamCard(event, liveData, profile);
                 scheduledList.insertAdjacentHTML('beforeend', card);
             }
@@ -38497,7 +38266,7 @@ async function loadLiveFeed() {
             pastStreams.sort((a, b) => (b.liveData.ends || b.event.created_at) - (a.liveData.ends || a.event.created_at));
 
             for (const { event, liveData } of pastStreams.slice(0, 12)) {
-                const profile = await fetchUserProfile(event.pubkey);
+                const profile = profiles.get(event.pubkey) || null;
                 const card = createLiveStreamCard(event, liveData, profile, true);
                 pastGrid.insertAdjacentHTML('beforeend', card);
             }
@@ -38537,16 +38306,15 @@ function createLiveStreamCard(event, liveData, profile, isEnded = false, reactio
     const cachedReactions = reactions || reactionsCache.get(event.id) || {};
     const isRatioed = isVideoRatioed(cachedReactions);
 
-    // Check suspicious profile
-    const profileChecked = profileCache.has(event.pubkey);
-    const isSuspiciousProfile = profileChecked && (!profile || !avatarUrl || !nip05);
+    // Check suspicious profile. Missing NIP-05 is normal on other clients and
+    // is not, by itself, a community warning.
 
     // Determine what type of overlay to show (skip for own streams)
     const isOwnStream = currentUser?.pubkey === event.pubkey;
     const showNSFWOverlay = !isOwnStream && isNSFW && !shouldShowNSFW();
     // Check if reported by follows (skip for own streams)
     const isReportedByFollowsCheck = !isOwnStream && isReportedByFollowsSync(event.id, event.pubkey);
-    const showCommunityWarning = !isOwnStream && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
+    const showCommunityWarning = !isOwnStream && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
     const showBlurred = showNSFWOverlay || showCommunityWarning;
     const overlayType = showNSFWOverlay ? 'nsfw' : 'ratioed';
 
@@ -38628,15 +38396,11 @@ function createScheduledStreamCard(event, liveData, profile) {
     const cachedReactions = reactionsCache.get(event.id) || {};
     const isRatioed = isVideoRatioed(cachedReactions);
 
-    // Check suspicious profile
-    const profileChecked = profileCache.has(event.pubkey);
-    const isSuspiciousProfile = profileChecked && (!profile || !avatarUrl || !nip05);
-
     // Determine what type of overlay to show (skip for own streams)
     const isOwnStream = currentUser?.pubkey === event.pubkey;
     const showNSFWOverlay = !isOwnStream && isNSFW && !shouldShowNSFW();
     const isReportedByFollowsCheck = !isOwnStream && isReportedByFollowsSync(event.id, event.pubkey);
-    const showCommunityWarning = !isOwnStream && (isRatioed || isSuspiciousProfile || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
+    const showCommunityWarning = !isOwnStream && (isRatioed || isReportedByFollowsCheck) && !sessionRatioedAllowed.has(event.id) && !shouldSkipCommunityWarning();
     const showBlurred = showNSFWOverlay || showCommunityWarning;
     const overlayType = showNSFWOverlay ? 'nsfw' : 'ratioed';
 
@@ -38785,7 +38549,7 @@ async function loadLiveStreamReactions(eventId) {
     let userReaction = null;
     const seenReactions = new Set();
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         // Deduplicate by event id
         if (seenReactions.has(event.id)) return;
         seenReactions.add(event.id);
@@ -38849,7 +38613,7 @@ async function initLiveStreamZapGoal(eventId, zapGoal) {
 
     const processedZaps = new Set();
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         if (processedZaps.has(event.id)) return;
         processedZaps.add(event.id);
 
@@ -38905,7 +38669,7 @@ function subscribeLiveStreamZaps(aTagValue, zapGoal, processedZaps, goalSince = 
             return;
         }
 
-        requestEventsStream(filter, (event) => {
+        queryEvents(filter, (event) => {
             if (processedZaps.has(event.id)) return;
             processedZaps.add(event.id);
 
@@ -39189,7 +38953,7 @@ async function loadEndedStreamZapGoal(eventId, zapGoal) {
         limit: 500
     };
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filter, (event) => {
         const amount = getZapAmount(event);
         if (amount > 0) {
             totalZaps += amount;
@@ -39278,18 +39042,17 @@ async function loadAlsoLive(currentStreamerPubkey, currentDTag, tags) {
 
     if (!alsoLiveSection || !alsoLiveGrid) return;
 
-    const filter = {
-        kinds: [NIP53_LIVE_EVENT_KIND],
-        '#t': ['pv69420'],
-        limit: 50
-    };
+    const filters = [
+        { kinds: [NIP53_LIVE_EVENT_KIND], '#t': [PLEBS_VIDEO_TAG], limit: 50 },
+        { kinds: [NIP53_LIVE_EVENT_KIND], limit: 50 }
+    ];
 
     const otherLiveStreams = [];
 
     // Use the existing userFollowsCache for current user's follows (already loaded on login)
     const userFollowingSet = userFollowsCache || new Set();
 
-    requestEventsStream(filter, (event) => {
+    queryEvents(filters, (event) => {
         const liveData = parseLiveEvent(event);
 
         if (!liveData || !isLiveStreamActive(liveData)) return;

@@ -6,6 +6,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "lint": "eslint .",
+    "build:vendor": "node tools/build-vendor.mjs",
     "build:nsite": "node tools/nsite/build.mjs",
     "preview:nsite": "node tools/nsite/serve.mjs",
     "deploy:nsite": "nsyte deploy dist-nsite --fallback=/index.html"
@@ -24,6 +25,8 @@
   "homepage": "https://github.com/imattau/plebs-app#readme",
   "devDependencies": {
     "@eslint/js": "^9.39.2",
+    "@nostrify/nostrify": "0.55.1",
+    "esbuild": "^0.25.0",
     "eslint": "^9.39.2",
     "globals": "^17.0.0"
   }

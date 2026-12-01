@@ -1,3 +1,15 @@
+## v2.7.39 - 2026-12-02
+
+Add: Nostr networking moved to Team Soapbox's Nostrify (`NPool`/`NRelay1`) with vendored bundle, automatic reconnect/resubscribe and per-relay publish OKs
+Fix: video, live and profile queries now merge every relay instead of stopping after the first two replies, so slow relays no longer hide content
+Fix: replaceable/addressable events resolve to the newest version; duplicate or stale video and live-stream cards are dropped
+Fix: profiles are no longer cached as missing forever after one relay miss; misses retry after five minutes
+Fix: trending and live discovery include standard NIP-71/NIP-53 events from other clients, with Plebs-tagged content ranked first
+Fix: liked videos, profile pages, tags and search no longer require the Plebs tag to find a video
+Fix: the week view uses a seven-day time weight instead of a one-day one, so older-but-relevant videos can trend
+Fix: linked legacy/NIP-71 videos are indexed once instead of rescanning the whole event cache, stabilising reaction and zap totals
+Fix: publishing waits for relay OK responses instead of reporting success on socket write
+
 ## v2.7.38 - 2026-12-02
 
 Fix: NSFW videos are blurred on their very first paint — shorts used to render sharp and only get blurred after profile validation

@@ -9117,7 +9117,7 @@ function updateViewCountsInUI(viewCounts) {
         // Update video page view count
         const pageViewEl = document.getElementById(`video-views-${eventId}`);
         if (pageViewEl) {
-            pageViewEl.textContent = `${formatViewCount(count)}`;
+            pageViewEl.textContent = viewCountSuffix(count);
         }
     });
 }
@@ -14135,6 +14135,117 @@ document.getElementById('sidebar').addEventListener('click', (e) => {
     if (link) {
         closeSidebarOnNavigate();
     }
+});
+
+// ===== Dialog accessibility =====
+// Every dialog in the app is a plain div toggled with `.active`, but the wrapper
+// class varies (modal, nsfw-modal, confirm-modal, ...). This gives them all
+// dialog semantics, lets Escape close the topmost one and keeps Tab inside it.
+const DIALOG_CLASSES = [
+    'modal',
+    'notifications-modal',
+    'nsfw-modal',
+    'ratioed-modal',
+    'report-modal',
+    'share-modal',
+    'confirm-modal'
+];
+const DIALOG_SELECTOR = DIALOG_CLASSES.map(name => `.${name}`).join(', ');
+const DIALOG_ACTIVE_SELECTOR = DIALOG_CLASSES.map(name => `.${name}.active`).join(', ');
+
+function getOpenModals() {
+    return Array.from(document.querySelectorAll(DIALOG_ACTIVE_SELECTOR));
+}
+
+function getModalFocusables(modal) {
+    return Array.from(modal.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+        'select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])'
+    )).filter(el => el.offsetParent !== null);
+}
+
+function closeTopModal(modal) {
+    const closeBtn = modal.querySelector('.close-modal');
+    if (closeBtn) {
+        closeBtn.click();
+        return;
+    }
+    const dismissBtn = Array.from(modal.querySelectorAll('button'))
+        .find(btn => /^(cancel|close|go back)$/i.test(btn.textContent.trim()));
+    if (dismissBtn) {
+        dismissBtn.click();
+        return;
+    }
+    modal.classList.remove('active');
+}
+
+function trapFocusInModal(modal, e) {
+    const focusables = getModalFocusables(modal);
+    if (!focusables.length) return;
+
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    const inside = modal.contains(active);
+
+    if (e.shiftKey) {
+        if (!inside || active === first) {
+            e.preventDefault();
+            last.focus();
+        }
+    } else if (!inside || active === last) {
+        e.preventDefault();
+        first.focus();
+    }
+}
+
+document.addEventListener('keydown', (e) => {
+    const open = getOpenModals();
+    if (!open.length) return;
+
+    const topModal = open[open.length - 1];
+
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        closeTopModal(topModal);
+    } else if (e.key === 'Tab') {
+        trapFocusInModal(topModal, e);
+    }
+});
+
+// Give each dialog a role and an accessible name, focus it when it opens, and
+// hand focus back to whatever opened it when it closes.
+const modalFocusStack = [];
+
+document.querySelectorAll(DIALOG_SELECTOR).forEach((modal, index) => {
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+
+    if (!modal.hasAttribute('aria-label') && !modal.hasAttribute('aria-labelledby')) {
+        const heading = modal.querySelector('h1, h2, h3');
+        if (heading) {
+            if (!heading.id) heading.id = `modal-heading-${index}`;
+            modal.setAttribute('aria-labelledby', heading.id);
+        }
+    }
+
+    new MutationObserver(() => {
+        const stackIndex = modalFocusStack.findIndex(entry => entry.modal === modal);
+
+        if (modal.classList.contains('active')) {
+            if (stackIndex === -1) {
+                modalFocusStack.push({ modal, previousFocus: document.activeElement });
+            }
+            modal.setAttribute('tabindex', '-1');
+            requestAnimationFrame(() => modal.focus({ preventScroll: true }));
+        } else if (stackIndex !== -1) {
+            const [{ previousFocus }] = modalFocusStack.splice(stackIndex, 1);
+            // Only restore once every dialog is closed, and never to a detached node
+            if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function' && !getOpenModals().length) {
+                previousFocus.focus({ preventScroll: true });
+            }
+        }
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
 });
 
 // Swipe gesture support for opening/closing sidebar
@@ -21247,6 +21358,12 @@ function formatViewCount(count) {
     const numeric = Number(count) || 0;
     const unit = numeric === 1 ? t('stat.view') : t('stat.views');
     return `${formatNumber(numeric)} ${unit}`;
+}
+
+// " • 12 views" for inline metadata lines (returns '' when there is no value)
+function viewCountSuffix(count) {
+    if (count === null || count === undefined) return '';
+    return ` • ${formatViewCount(count)}`;
 }
 
 // Send reaction event
@@ -30886,7 +31003,7 @@ async function playVideo(eventId, skipNSFWCheck = false, skipRatioedCheck = fals
                         <h1>${videoData.title}</h1>
                         <div class="video-meta">
                             ${formatTimestamp(event.created_at)}
-                            • <span class="video-page-views" id="video-views-${event.id}">${videoViewsCache.has(event.id) ? `${formatNumber(videoViewsCache.get(event.id))} views` : 'Loading views...'}</span>
+                            <span class="video-page-views" id="video-views-${event.id}">${videoViewsCache.has(event.id) ? viewCountSuffix(videoViewsCache.get(event.id)) : ''}</span>
                             ${isNSFW ? ' • <span style="color: #ff0000;">NSFW</span>' : ''}
                             <span class="ratioed-indicator" style="${isProfileSuspicious || isCachedRatioed ? '' : 'display: none;'}"> • <span style="color: #ff9800;">Community Warning</span></span>
                             • <span class="report-flag" onclick="showReportModal('${event.id}', '${event.pubkey}')" title="${t('action.reportVideo')}">${t('action.report')}</span>
@@ -31540,7 +31657,7 @@ async function playVideo(eventId, skipNSFWCheck = false, skipRatioedCheck = fals
         loadVideoViews(eventId).then(viewCount => {
             const viewsElement = document.getElementById(`video-views-${eventId}`);
             if (viewsElement) {
-                viewsElement.textContent = `${formatViewCount(viewCount)}`;
+                viewsElement.textContent = viewCountSuffix(viewCount);
             }
             // Update any video cards on the page with this video
             document.querySelectorAll(`.video-views[data-event-id="${eventId}"]`).forEach(el => {

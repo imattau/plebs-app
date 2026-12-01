@@ -1,3 +1,11 @@
+## v2.7.35 - 2026-12-01
+
+A11y: dialogs are now proper dialogs — role/aria-modal, labelled by their heading
+A11y: Escape closes the topmost dialog, Tab is trapped inside it, focus returns
+Polish: watch page view count uses the pluralised helper (no more "Loading views...")
+Polish: "Vibed with Shakespeare" credit in the sidebar footer
+Docs: "Edit with Shakespeare" badge and cloud editing link in the README
+
 ## v2.7.34 - 2026-12-01
 
 Polish: compact single-row mobile header with collapsible search

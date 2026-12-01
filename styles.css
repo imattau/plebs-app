@@ -382,6 +382,22 @@ header {
     margin-top: 1rem;
 }
 
+.vibed-credit {
+    margin-top: 0.5rem;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}
+
+.vibed-credit a {
+    color: var(--text-secondary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.vibed-credit a:hover {
+    color: var(--accent);
+}
+
 /* Hide credits text when collapsed, show only in expanded */
 .sidebar:not(.expanded) .sidebar-footer-credits {
     display: none;

@@ -8,7 +8,7 @@
  * preview server (and a human) verify exactly what will be published.
  */
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -141,6 +141,34 @@ async function listFiles(dir, root = dir, files = [], excludes = DEFAULT_EXCLUDE
   return files;
 }
 
+/**
+ * Point the embedded `<link rel=canonical>` and `og:url` metadata at the site
+ * that is actually serving the document. The source files advertise
+ * `https://plebs.app`, which would be a false claim on a gateway, so the build
+ * rewrites them to the site root (or an explicit `--origin`).
+ */
+function rewriteDocumentUrls(html, root) {
+  const setAttribute = (tag, name, value) =>
+    tag.replace(
+      new RegExp(`(\\b${name}\\s*=\\s*["'])[^"']*(["'])`, 'i'),
+      (_match, open, close) => `${open}${value}${close}`,
+    );
+
+  return html.replace(/<link\b[^>]*>|<meta\b[^>]*>/gi, (tag) => {
+    const attribute = (name) => {
+      const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'));
+      return match ? match[1].toLowerCase() : null;
+    };
+    if (/^<link/i.test(tag) && attribute('rel') === 'canonical') {
+      return setAttribute(tag, 'href', root);
+    }
+    if (/^<meta/i.test(tag) && attribute('property') === 'og:url') {
+      return setAttribute(tag, 'content', root);
+    }
+    return tag;
+  });
+}
+
 /** Relative `src`/`href` references that must resolve inside the bundle. */
 function localReferences(html, documentPath) {
   const references = [];
@@ -171,6 +199,7 @@ async function main() {
       manifest: { type: 'string' },
       id: { type: 'string' },
       title: { type: 'string' },
+      origin: { type: 'string' },
     },
   });
 
@@ -180,6 +209,11 @@ async function main() {
   const siteId = values.id ?? 'plebs';
   const title = values.title ?? 'Plebs';
   assertSiteId(siteId);
+
+  if (values.origin && !/^https?:\/\/[^/]+/i.test(values.origin)) {
+    throw new Error(`--origin must be an http(s) URL, got: ${values.origin}`);
+  }
+  const canonicalRoot = values.origin ? `${values.origin.replace(/\/+$/, '')}/` : '/';
 
   // The previous manifest lives in the source tree; never publish it.
   const excludes = new Set(DEFAULT_EXCLUDES);
@@ -198,7 +232,9 @@ async function main() {
   const payloads = new Map();
 
   for (const item of listed) {
-    const bytes = await readFile(item.absolute);
+    const source = await readFile(item.absolute);
+    const isHtml = item.relative.endsWith('.html');
+    const bytes = isHtml ? Buffer.from(rewriteDocumentUrls(source.toString('utf8'), canonicalRoot), 'utf8') : source;
     if (bytes.byteLength > MAX_FILE_BYTES) {
       throw new Error(`${item.relative} is ${formatBytes(bytes.byteLength)}, over the 10 MB upload cap`);
     }
@@ -229,7 +265,7 @@ async function main() {
   for (const item of listed) {
     const destination = path.join(outDir, item.relative);
     await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(item.absolute, destination);
+    await writeFile(destination, payloads.get(item.relative));
   }
 
   const manifest = {

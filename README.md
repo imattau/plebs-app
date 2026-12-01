@@ -129,6 +129,11 @@ excluded: symlinks cannot carry a NIP-5A path tag, and nothing outside the site
 belongs in a signed manifest. `.nsite/config.json` holds the relays, Blossom
 servers and gateway used for publishing.
 
+The build also rewrites the embedded `<link rel="canonical">` and
+`og:url` from `https://plebs.app` to the site root, so a gateway does not
+claim to be the production domain. Pass
+`-- --origin https://example.com` to pin an absolute URL instead.
+
 
 ## License
 

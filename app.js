@@ -188,6 +188,12 @@ const translations = {
         'settings.relaySettings': 'Relay Settings',
         'settings.useWotRelays': 'Use Web of Trust Relays',
         'settings.useWotRelaysDesc': 'Connect to Web of Trust relays for better spam filtering',
+        'settings.useNip65Relays': 'Use my relay list (NIP-65)',
+        'settings.useNip65RelaysDesc': 'Also read from and publish to the relays in your own relay list (NIP-65, kind 10002)',
+        'settings.nip65Loading': 'Reading your relay list…',
+        'settings.nip65None': 'No relays found in your NIP-65 relay list yet.',
+        'settings.nip65LoginRequired': 'Log in to use your own relay list.',
+        'settings.nip65Summary': '{read} read / {write} write relays from your list: {relays}',
         'settings.saveSettings': 'Save Settings',
         'settings.resetDefaults': 'Reset to Defaults',
         'settings.notificationSettings': 'Notification Settings',
@@ -1193,7 +1199,7 @@ const translations = {
         // Notifications
         'notifications.title': 'Notificaciones', 'notifications.settings': 'Configuración de Notificaciones', 'notifications.reactions': 'Reacciones (me gusta/no me gusta)', 'notifications.replies': 'Comentarios y Respuestas', 'notifications.zaps': 'Zaps', 'notifications.chatMentions': 'Menciones en Chat en Vivo', 'notifications.newFollowers': 'Nuevos Seguidores', 'notifications.syncNote': 'La configuración se sincroniza entre dispositivos vía Nostr', 'notifications.settingsTitle': 'Configuración de Notificaciones',
         // Settings Modal
-        'settings.title': 'Configuración', 'settings.language': 'Idioma', 'settings.languageDesc': 'Elige tu idioma preferido', 'settings.saveToNostr': 'Guardar en Nostr', 'settings.saveToNostrDesc': 'Sincronizar configuración en todas las instancias de Plebs', 'settings.darkMode': 'Modo Oscuro', 'settings.darkModeDesc': 'Cambiar entre tema claro y oscuro', 'settings.contentWarnings': 'Preferencias de Advertencias de Contenido', 'settings.contentWarning': 'Preferencias de Advertencias de Contenido', 'settings.showNSFW': 'Mostrar advertencias NSFW', 'settings.showNSFWDesc': 'Mostrar verificación de edad para contenido NSFW', 'settings.showNsfwWarnings': 'Mostrar advertencias NSFW', 'settings.showNsfwWarningsDesc': 'Mostrar verificación de edad para contenido NSFW', 'settings.showCommunity': 'Mostrar advertencias de la comunidad', 'settings.showCommunityDesc': 'Mostrar advertencias para contenido marcado o con muchos votos negativos', 'settings.showCommunityWarnings': 'Mostrar advertencias de la comunidad', 'settings.showCommunityWarningsDesc': 'Mostrar advertencias para contenido marcado o con muchos votos negativos', 'settings.showFollowsReport': 'Mostrar advertencias de reportes de seguidos', 'settings.showFollowsReportDesc': 'Mostrar advertencias cuando 5+ personas que sigues han reportado contenido', 'settings.showFollowsReportWarnings': 'Mostrar advertencias de reportes de seguidos', 'settings.showFollowsReportWarningsDesc': 'Mostrar advertencias cuando 5+ personas que sigues han reportado contenido', 'settings.filterPacks': 'Paquetes de Filtros de Contenido', 'settings.filterPacksDesc': 'Habilita paquetes de filtros para ocultar automáticamente contenido que coincida con palabras clave específicas.', 'settings.customKeywords': 'Filtro de Palabras Clave Personalizado', 'settings.customKeywordsPlaceholder': 'Ingresa palabras clave o frases separadas por comas', 'settings.customKeywordsDesc': 'Agrega tus propias palabras clave para filtrar (separadas por comas)', 'settings.customKeywordFilter': 'Filtro de Palabras Clave Personalizado', 'settings.customKeywordFilterPlaceholder': 'Ingresa palabras clave o frases separadas por comas\nEjemplo: spam, contenido no deseado, frase específica', 'settings.customKeywordFilterDesc': 'Agrega tus propias palabras clave para filtrar (separadas por comas)', 'settings.mutedUsers': 'Usuarios Silenciados', 'settings.mutedUsersDesc': 'Los usuarios que silencies no aparecerán en tu feed o comentarios.', 'settings.blossomSettings': 'Configuración del Servidor Blossom', 'settings.premiumBlossom': 'Servidor Blossom Premium (NostrMedia.com)', 'settings.premiumBlossomDesc': 'Usa NostrMedia.com si eres usuario suscrito', 'settings.customBlossom': 'Servidores Blossom Personalizados', 'settings.customBlossomDesc': 'Agrega tus propios servidores Blossom (separados por comas)', 'settings.relaySettings': 'Configuración de Relays', 'settings.useWotRelays': 'Usar Relays Web of Trust', 'settings.useWotRelaysDesc': 'Conectar a relays Web of Trust para mejor filtrado de spam', 'settings.saveSettings': 'Guardar Configuración', 'settings.resetDefaults': 'Restablecer Valores', 'settings.notificationSettings': 'Configuración de Notificaciones',
+        'settings.title': 'Configuración', 'settings.language': 'Idioma', 'settings.languageDesc': 'Elige tu idioma preferido', 'settings.saveToNostr': 'Guardar en Nostr', 'settings.saveToNostrDesc': 'Sincronizar configuración en todas las instancias de Plebs', 'settings.darkMode': 'Modo Oscuro', 'settings.darkModeDesc': 'Cambiar entre tema claro y oscuro', 'settings.contentWarnings': 'Preferencias de Advertencias de Contenido', 'settings.contentWarning': 'Preferencias de Advertencias de Contenido', 'settings.showNSFW': 'Mostrar advertencias NSFW', 'settings.showNSFWDesc': 'Mostrar verificación de edad para contenido NSFW', 'settings.showNsfwWarnings': 'Mostrar advertencias NSFW', 'settings.showNsfwWarningsDesc': 'Mostrar verificación de edad para contenido NSFW', 'settings.showCommunity': 'Mostrar advertencias de la comunidad', 'settings.showCommunityDesc': 'Mostrar advertencias para contenido marcado o con muchos votos negativos', 'settings.showCommunityWarnings': 'Mostrar advertencias de la comunidad', 'settings.showCommunityWarningsDesc': 'Mostrar advertencias para contenido marcado o con muchos votos negativos', 'settings.showFollowsReport': 'Mostrar advertencias de reportes de seguidos', 'settings.showFollowsReportDesc': 'Mostrar advertencias cuando 5+ personas que sigues han reportado contenido', 'settings.showFollowsReportWarnings': 'Mostrar advertencias de reportes de seguidos', 'settings.showFollowsReportWarningsDesc': 'Mostrar advertencias cuando 5+ personas que sigues han reportado contenido', 'settings.filterPacks': 'Paquetes de Filtros de Contenido', 'settings.filterPacksDesc': 'Habilita paquetes de filtros para ocultar automáticamente contenido que coincida con palabras clave específicas.', 'settings.customKeywords': 'Filtro de Palabras Clave Personalizado', 'settings.customKeywordsPlaceholder': 'Ingresa palabras clave o frases separadas por comas', 'settings.customKeywordsDesc': 'Agrega tus propias palabras clave para filtrar (separadas por comas)', 'settings.customKeywordFilter': 'Filtro de Palabras Clave Personalizado', 'settings.customKeywordFilterPlaceholder': 'Ingresa palabras clave o frases separadas por comas\nEjemplo: spam, contenido no deseado, frase específica', 'settings.customKeywordFilterDesc': 'Agrega tus propias palabras clave para filtrar (separadas por comas)', 'settings.mutedUsers': 'Usuarios Silenciados', 'settings.mutedUsersDesc': 'Los usuarios que silencies no aparecerán en tu feed o comentarios.', 'settings.blossomSettings': 'Configuración del Servidor Blossom', 'settings.premiumBlossom': 'Servidor Blossom Premium (NostrMedia.com)', 'settings.premiumBlossomDesc': 'Usa NostrMedia.com si eres usuario suscrito', 'settings.customBlossom': 'Servidores Blossom Personalizados', 'settings.customBlossomDesc': 'Agrega tus propios servidores Blossom (separados por comas)', 'settings.relaySettings': 'Configuración de Relays', 'settings.useWotRelays': 'Usar Relays Web of Trust', 'settings.useWotRelaysDesc': 'Conectar a relays Web of Trust para mejor filtrado de spam', 'settings.useNip65Relays': 'Usar mi lista de relays (NIP-65)', 'settings.useNip65RelaysDesc': 'También leer y publicar en los relays de tu propia lista (NIP-65, kind 10002)', 'settings.nip65Loading': 'Leyendo tu lista de relays…', 'settings.nip65None': 'Todavía no se encontraron relays en tu lista NIP-65.', 'settings.nip65LoginRequired': 'Inicia sesión para usar tu propia lista de relays.', 'settings.nip65Summary': '{read} relays de lectura / {write} de escritura de tu lista: {relays}', 'settings.saveSettings': 'Guardar Configuración', 'settings.resetDefaults': 'Restablecer Valores', 'settings.notificationSettings': 'Configuración de Notificaciones',
         // Upload Modal
         'upload.title': 'Subir Video', 'upload.videoFile': 'Archivo de Video', 'upload.recordFromCamera': 'Grabar desde Cámara', 'upload.stop': 'Detener', 'upload.recordHint': 'Graba un video vertical (hasta 60 segundos)', 'upload.or': 'o', 'upload.clickToSelect': 'Haz clic para seleccionar video o arrastra y suelta', 'upload.fileTypes': 'MP4, AVI, MOV, etc (máx 2GB entrada, se comprimirá a <100MB)', 'upload.preparing': 'Preparando...', 'upload.thumbnail': 'Miniatura', 'upload.thumbnailHint': 'Haz clic para seleccionar o auto-generar del video', 'upload.uploading': 'Subiendo...', 'upload.titleLabel': 'Título', 'upload.titlePlaceholder': 'Ingresa el título del video', 'upload.descriptionLabel': 'Descripción', 'upload.descriptionPlaceholder': 'Cuéntale a los espectadores sobre tu video', 'upload.tagsLabel': 'Etiquetas (separadas por comas)', 'upload.tagsPlaceholder': 'bitcoin, nostr, tutorial', 'upload.markNsfw': 'Marcar como NSFW (18+)', 'upload.nsfwDesc': 'El contenido que contiene material adulto debe marcarse como NSFW', 'upload.saveDraft': 'Guardar como Borrador', 'upload.publish': 'Publicar', 'upload.selectVideo': 'Selecciona un video para subir', 'upload.optional': '(opcional)', 'upload.remove': 'Eliminar', 'upload.removeThumbnail': 'Eliminar y subir diferente miniatura', 'upload.removeVideo': 'Eliminar y subir diferente video', 'upload.qualityHigh': 'Alta', 'upload.backToCreate': 'Volver a Crear',
         // Create Modal
@@ -6462,13 +6468,26 @@ const BLOSSOM_SERVERS = [
 // Premium Blossom server
 const PREMIUM_BLOSSOM_SERVER = 'https://nostrmedia.com';
 
-// Default relay URLs
-const RELAY_URLS = [
+// Default relay URLs (what every visitor reads from)
+const APP_RELAY_URLS = [
     'wss://relay.damus.io',
     'wss://relay.coinos.io',
     'wss://nos.lol',
     'wss://relay.primal.net'
 ];
+
+// Relays actually in use — the defaults (or WoT relays) plus, when the user
+// enables it, the relays from their own NIP-65 relay list
+const RELAY_URLS = [...APP_RELAY_URLS];
+
+// NIP-65 relay list (kind 10002): where the user says they read from and
+// publish to. `read`/`write` hold normalised URLs, unmarked relays land in both.
+const NIP65_RELAY_LIST_KIND = 10002;
+const NIP65_FETCH_TIMEOUT = 10000;
+
+let nip65RelayList = { read: [], write: [] };
+let nip65RelaysLoadedFor = null;   // pubkey the list above belongs to
+let nip65LoadPromise = null;       // in-flight fetch, to avoid duplicates
 
 // WoT relay URLs
 const WOT_RELAY_URLS = [
@@ -6564,6 +6583,7 @@ function setCachedViewCount(eventId, count) {
 // Settings management
 let userSettings = {
     useWotRelays: false,
+    useNip65Relays: false,
     usePremiumBlossom: false,
     customBlossomServers: [],
     saveToNostr: true,
@@ -11322,6 +11342,12 @@ function clearStoredLogin() {
         localStorage.removeItem(key);
     });
     currentUser = null;
+    // Drop the relay list that belonged to the account that just logged out
+    nip65RelayList = { read: [], write: [] };
+    nip65RelaysLoadedFor = null;
+    if (typeof updateActiveRelays === 'function') {
+        updateActiveRelays();
+    }
     // Clear mute list cache
     mutedUsersCache.clear();
     muteListLoaded = false;
@@ -13675,6 +13701,7 @@ async function ensureLoggedIn() {
 // Default settings for merging
 const defaultSettings = {
     useWotRelays: false,
+    useNip65Relays: false,
     usePremiumBlossom: false,
     customBlossomServers: [],
     saveToNostr: true,
@@ -13790,23 +13817,143 @@ async function saveSettingsToNostr() {
     }
 }
 
-// Apply settings to the app
-function applySettings() {
-    const previousRelayUrls = [...RELAY_URLS];
+// ===== NIP-65 relay list (kind 10002) =====
 
-    // Update relay URLs based on settings
-    if (userSettings.useWotRelays) {
-        RELAY_URLS.length = 0;
-        RELAY_URLS.push(...WOT_RELAY_URLS);
-    } else {
-        RELAY_URLS.length = 0;
-        RELAY_URLS.push(
-            'wss://relay.damus.io',
-            'wss://relay.coinos.io',
-            'wss://nos.lol',
-            'wss://relay.primal.net'
-        );
+// Accept only ws:// and wss:// URLs, without a trailing slash
+function normalizeRelayUrl(value) {
+    if (typeof value !== 'string') return null;
+    const url = value.trim().replace(/\/+$/, '');
+    if (!/^wss?:\/\//i.test(url)) return null;
+    try {
+        new URL(url);
+    } catch (e) {
+        return null;
     }
+    return url;
+}
+
+// Pull the relay URLs out of a kind 10002 event. Relays without a marker are
+// both read and write relays, which is what most clients publish.
+function parseNip65RelayList(event) {
+    const read = [];
+    const write = [];
+
+    if (!event || !Array.isArray(event.tags)) {
+        return { read, write };
+    }
+
+    for (const tag of event.tags) {
+        if (!Array.isArray(tag) || tag[0] !== 'r') continue;
+        const url = normalizeRelayUrl(tag[1]);
+        if (!url) continue;
+
+        const marker = (tag[2] || '').toLowerCase();
+        if (marker !== 'write' && !read.includes(url)) read.push(url);
+        if (marker !== 'read' && !write.includes(url)) write.push(url);
+    }
+
+    return { read, write };
+}
+
+// Relays we read from: the read relays plus the write ones (a user's own posts
+// usually live on relays they write to).
+function getNip65ReadRelays() {
+    const relays = [...nip65RelayList.read];
+    for (const url of nip65RelayList.write) {
+        if (!relays.includes(url)) relays.push(url);
+    }
+    return relays;
+}
+
+// Relays we publish the user's events to
+function getNip65WriteRelays() {
+    return [...nip65RelayList.write];
+}
+
+// Is this relay part of what the app currently uses? (for reconnection logic)
+function isActiveRelayUrl(url) {
+    if (RELAY_URLS.includes(url) || WOT_RELAY_URLS.includes(url) || PUBLISH_ONLY_RELAYS.includes(url)) {
+        return true;
+    }
+    if (!userSettings.useNip65Relays || !currentUser) return false;
+    return getNip65ReadRelays().includes(url) || getNip65WriteRelays().includes(url);
+}
+
+// Fetch the newest kind 10002 event for a pubkey from the relays we're on
+function fetchNip65RelayListEvent(pubkey) {
+    return new Promise((resolve) => {
+        if (!pubkey) {
+            resolve(null);
+            return;
+        }
+
+        let newest = null;
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve(newest);
+        };
+
+        try {
+            requestEventsStream({
+                kinds: [NIP65_RELAY_LIST_KIND],
+                authors: [pubkey],
+                limit: 5
+            }, (event) => {
+                if (event.kind !== NIP65_RELAY_LIST_KIND || event.pubkey !== pubkey) return;
+                if (!newest || (event.created_at || 0) > (newest.created_at || 0)) {
+                    newest = event;
+                }
+            }, finish).catch(finish);
+        } catch (error) {
+            console.error('Failed to request NIP-65 relay list:', error);
+            finish();
+        }
+
+        // Safety net so saving settings never hangs on a dead relay
+        setTimeout(finish, NIP65_FETCH_TIMEOUT);
+    });
+}
+
+// Load and cache the logged-in user's relay list (no reconnection here)
+async function loadNip65RelayList() {
+    const pubkey = currentUser?.pubkey;
+    if (!pubkey) return { read: [], write: [] };
+
+    if (nip65LoadPromise) return nip65LoadPromise;
+
+    nip65LoadPromise = (async () => {
+        const event = await fetchNip65RelayListEvent(pubkey);
+        // The user may have logged out while we were fetching
+        if (currentUser?.pubkey !== pubkey) return { read: [], write: [] };
+
+        nip65RelayList = parseNip65RelayList(event);
+        nip65RelaysLoadedFor = pubkey;
+        return nip65RelayList;
+    })();
+
+    try {
+        return await nip65LoadPromise;
+    } finally {
+        nip65LoadPromise = null;
+        updateNip65RelayStatus();
+    }
+}
+
+// Rebuild RELAY_URLS from settings (+ the user's NIP-65 list) and reconnect
+function updateActiveRelays() {
+    const previousRelayUrls = [...RELAY_URLS];
+    const nextRelays = userSettings.useWotRelays ? [...WOT_RELAY_URLS] : [...APP_RELAY_URLS];
+
+    if (userSettings.useNip65Relays && currentUser) {
+        for (const url of getNip65ReadRelays()) {
+            if (!nextRelays.includes(url)) nextRelays.push(url);
+        }
+    }
+
+    RELAY_URLS.length = 0;
+    RELAY_URLS.push(...nextRelays);
 
     // Only disconnect if relay URLs actually changed
     const relaysChanged = previousRelayUrls.length !== RELAY_URLS.length ||
@@ -13830,6 +13977,67 @@ function applySettings() {
         initializeRelayConnections().then(() => {
             console.log('Relay connections updated after settings change');
         });
+    }
+
+    return relaysChanged;
+}
+
+// Render the little summary under the "use my relay list" checkbox
+function updateNip65RelayStatus() {
+    const el = document.getElementById('nip65RelayStatus');
+    if (!el) return;
+
+    const checkbox = document.getElementById('useNip65Relays');
+    if (!checkbox?.checked) {
+        el.hidden = true;
+        el.textContent = '';
+        return;
+    }
+
+    if (!currentUser) {
+        el.hidden = false;
+        el.textContent = t('settings.nip65LoginRequired');
+        return;
+    }
+
+    if (nip65LoadPromise) {
+        el.hidden = false;
+        el.textContent = t('settings.nip65Loading');
+        return;
+    }
+
+    if (nip65RelaysLoadedFor !== currentUser.pubkey) {
+        el.hidden = true;
+        el.textContent = '';
+        return;
+    }
+
+    const read = getNip65ReadRelays();
+    const write = getNip65WriteRelays();
+
+    if (read.length === 0) {
+        el.hidden = false;
+        el.textContent = t('settings.nip65None');
+        return;
+    }
+
+    el.hidden = false;
+    el.textContent = t('settings.nip65Summary', {
+        read: read.length,
+        write: write.length,
+        relays: read.map(url => url.replace(/^wss?:\/\//, '')).join(', ')
+    });
+}
+
+// Apply settings to the app
+function applySettings() {
+    updateActiveRelays();
+
+    // Pick up the user's relay list in the background the first time we need it
+    if (userSettings.useNip65Relays && currentUser && nip65RelaysLoadedFor !== currentUser.pubkey) {
+        loadNip65RelayList()
+            .then(() => updateActiveRelays())
+            .catch(err => console.error('Failed to load NIP-65 relay list:', err));
     }
 
     // Update Blossom servers based on settings
@@ -13896,6 +14104,7 @@ function showSettingsModal() {
 // Helper function to show settings modal content
 function showSettingsModalContent() {
     document.getElementById('useWotRelays').checked = userSettings.useWotRelays;
+    document.getElementById('useNip65Relays').checked = userSettings.useNip65Relays;
     document.getElementById('usePremiumBlossom').checked = userSettings.usePremiumBlossom;
     document.getElementById('customBlossomServers').value = userSettings.customBlossomServers.join(', ');
     document.getElementById('saveToNostr').checked = userSettings.saveToNostr;
@@ -13925,6 +14134,12 @@ function showSettingsModalContent() {
 
     // Populate filter packs list
     populateFilterPacksList();
+
+    // Show what the NIP-65 relay list currently resolves to
+    updateNip65RelayStatus();
+    if (userSettings.useNip65Relays && currentUser && nip65RelaysLoadedFor !== currentUser.pubkey) {
+        loadNip65RelayList().catch(err => console.error('Failed to load NIP-65 relay list:', err));
+    }
 
     // Load muted users list
     loadMutedUsersList('settingsMutedUsersList', 'hideSettingsModal');
@@ -13971,6 +14186,23 @@ function hideSettingsModal() {
 function toggleWotRelays() {
     const checkbox = document.getElementById('useWotRelays');
     userSettings.useWotRelays = checkbox.checked;
+}
+
+// Toggle the user's own NIP-65 relay list
+function toggleNip65Relays() {
+    const checkbox = document.getElementById('useNip65Relays');
+    userSettings.useNip65Relays = checkbox.checked;
+
+    // Peek at the list right away so the option isn't a black box.
+    // Relays are only switched after "Save Settings".
+    if (checkbox.checked && currentUser && nip65RelaysLoadedFor !== currentUser.pubkey) {
+        updateNip65RelayStatus();
+        loadNip65RelayList()
+            .then(() => updateNip65RelayStatus())
+            .catch(err => console.error('Failed to load NIP-65 relay list:', err));
+    } else {
+        updateNip65RelayStatus();
+    }
 }
 
 // Toggle premium Blossom
@@ -14021,15 +14253,27 @@ async function saveSettings() {
 
     localStorage.setItem('plebsSettings', JSON.stringify(userSettings));
 
+    // Make sure the NIP-65 relay list is loaded before relays are swapped
+    let nip65Note = '';
+    if (userSettings.useNip65Relays && currentUser) {
+        if (nip65RelaysLoadedFor !== currentUser.pubkey) {
+            await loadNip65RelayList();
+        }
+        const count = getNip65ReadRelays().length;
+        nip65Note = count > 0
+            ? ` Using ${count} relay${count === 1 ? '' : 's'} from your NIP-65 list.`
+            : ' No NIP-65 relay list found for your account yet.';
+    }
+
     if (userSettings.saveToNostr && currentUser) {
         const saved = await saveSettingsToNostr();
         if (saved) {
-            showToast('Settings saved successfully!', 'success');
+            showToast('Settings saved successfully!' + nip65Note, 'success');
         } else {
             showToast('Settings saved locally. Could not save to Nostr.', 'warning');
         }
     } else {
-        showToast('Settings saved locally!', 'success');
+        showToast('Settings saved locally!' + nip65Note, 'success');
     }
 
     applySettings();
@@ -14045,6 +14289,7 @@ function resetSettings() {
         () => {
             userSettings = {
                 useWotRelays: false,
+                useNip65Relays: false,
                 usePremiumBlossom: false,
                 customBlossomServers: [],
                 saveToNostr: true,
@@ -20378,7 +20623,7 @@ function connectToRelay(url) {
                 delete relayConnections[url];
 
                 // Only reconnect for relays we actually use
-                const isActiveRelay = RELAY_URLS.includes(url) || WOT_RELAY_URLS.includes(url) || PUBLISH_ONLY_RELAYS.includes(url);
+                const isActiveRelay = isActiveRelayUrl(url);
                 if (!isActiveRelay || relayConnections[url] || relayReconnectTimers.has(url)) return;
 
                 const attempts = relayReconnectAttempts.get(url) || 0;
@@ -21590,10 +21835,29 @@ async function loadUserProfiles(pubkeys) {
     return profiles;
 }
 
+// Every relay an event from this user should be sent to: the app relays, the
+// publish-only relay, and (when enabled) the write relays from their NIP-65 list
+function getPublishRelays() {
+    const nip65Active = userSettings.useNip65Relays && Boolean(currentUser);
+    const writeRelays = nip65Active ? getNip65WriteRelays() : [];
+    // Relays the user marked read-only stay out of publishing
+    const readOnly = nip65Active
+        ? getNip65ReadRelays().filter(url => !writeRelays.includes(url))
+        : [];
+
+    const relays = [...RELAY_URLS, ...PUBLISH_ONLY_RELAYS].filter(url => !readOnly.includes(url));
+
+    for (const url of writeRelays) {
+        if (!relays.includes(url)) relays.push(url);
+    }
+
+    return relays;
+}
+
 // Publish event to relays (parallelized for faster publishing)
 async function publishEvent(event) {
     const eventMessage = JSON.stringify(['EVENT', event]);
-    const allPublishRelays = [...RELAY_URLS, ...PUBLISH_ONLY_RELAYS];
+    const allPublishRelays = getPublishRelays();
 
     // Publish to all relays in parallel for faster delivery
     const publishPromises = allPublishRelays.map(async (url) => {

@@ -818,6 +818,14 @@
                     <p style="font-size: 0.875rem; color: var(--text-secondary); margin-top: 0.25rem;" data-i18n="settings.useWotRelaysDesc">
                         Connect to Web of Trust relays for better spam filtering
                     </p>
+                    <div class="checkbox-group" style="margin-top: 0.75rem;">
+                        <input type="checkbox" id="useNip65Relays" onchange="toggleNip65Relays()">
+                        <label for="useNip65Relays" data-i18n="settings.useNip65Relays">Use my relay list (NIP-65)</label>
+                    </div>
+                    <p style="font-size: 0.875rem; color: var(--text-secondary); margin-top: 0.25rem;" data-i18n="settings.useNip65RelaysDesc">
+                        Also read from and publish to the relays in your own relay list (NIP-65, kind 10002)
+                    </p>
+                    <p id="nip65RelayStatus" class="relay-list-status" hidden></p>
                 </div>
 
                 <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">

@@ -1,3 +1,10 @@
+## v2.7.37 - 2026-12-02
+
+Add: "Use my relay list (NIP-65)" in Relay Settings — read and publish through your own kind 10002 relays
+Add: settings shows how many read/write relays came from your list, and which ones
+Add: events go to your write relays; relays you marked read-only are skipped
+Add: the list reloads when you log in, and is dropped again on logout
+
 ## v2.7.36 - 2026-12-01
 
 Fix: the Shorts row no longer overflows the viewport on narrow screens

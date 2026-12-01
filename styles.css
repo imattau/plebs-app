@@ -7755,6 +7755,18 @@ a.logo:focus-visible {
     background: var(--bg-primary);
 }
 
+/* NIP-65 relay list summary under the relay settings checkbox */
+.relay-list-status {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.6rem;
+    word-break: break-word;
+}
+
 .muted-users-list::-webkit-scrollbar {
     width: 6px;
 }

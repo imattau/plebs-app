@@ -1,7 +1,7 @@
 {
   "name": "plebs-app",
   "version": "1.0.0",
-  "description": "![Plebs Logo](https://plebs.app/images/plebs-og.png)",
+  "description": "Censorship-resistant, decentralized video on Nostr.",
   "main": "app.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",

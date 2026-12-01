@@ -1,4 +1,4 @@
-![Plebs Logo](https://plebs.app/images/plebs-og.png)
+![Plebs Logo](./images/plebs-og.png)
 
 [![Edit with Shakespeare](https://shakespeare.diy/badge.svg)](https://shakespeare.diy/clone?url=nostr%3A%2F%2Fnpub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q%2Frelay.ngit.dev%2Fplebs-app)
 
@@ -128,11 +128,6 @@ writes the manifest `nsyte` publishes. `public/` and the metadata files are
 excluded: symlinks cannot carry a NIP-5A path tag, and nothing outside the site
 belongs in a signed manifest. `.nsite/config.json` holds the relays, Blossom
 servers and gateway used for publishing.
-
-The build also rewrites the embedded `<link rel="canonical">` and
-`og:url` from `https://plebs.app` to the site root, so a gateway does not
-claim to be the production domain. Pass
-`-- --origin https://example.com` to pin an absolute URL instead.
 
 
 ## License

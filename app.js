@@ -7758,7 +7758,7 @@ function createKind1VideoEvent(videoData, addressableEventId = null) {
         content += `\n\n${escapeHtml(videoData.description)}`;
     }
     if (addressableEventId) {
-        content += `\n\nhttps://plebs.app/#/video/${addressableEventId}`;
+        content += `\n\n${window.location.origin}/#/video/${addressableEventId}`;
     }
 
     return {

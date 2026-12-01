@@ -1,3 +1,13 @@
+## v2.7.34 - 2026-12-01
+
+Polish: compact single-row mobile header with collapsible search
+Polish: 44px tap targets for header controls and sidebar footer links
+Polish: pluralised view counts ("1 view" vs "12 views")
+Polish: consistent dashed empty states instead of bare text
+Polish: keyboard focus rings now use :focus-visible
+Fix: icon-only header buttons lost their accessible names on mobile
+Fix: relay reconnect now backs off exponentially and gives up quietly
+
 ## v2.7.33 - 2026-01-20
 
 Hotfix: removed nostr.media

@@ -455,6 +455,11 @@ const translations = {
         'aria.mainNavigation': 'Main navigation',
         'aria.videoContent': 'Video content',
         'aria.loadingContent': 'Loading content',
+        'aria.search': 'Search',
+        'aria.searchInput': 'Search videos',
+        'aria.settings': 'Settings',
+        'aria.notifications': 'Notifications',
+        'aria.userMenu': 'Account menu',
         // Additional notification keys
         'notifications.settingsTitle': 'Notification Settings',
         // Additional settings keys
@@ -702,6 +707,7 @@ const translations = {
         'button.removeFromHistory': 'Remove from history',
         // Stats & Counts
         'stat.views': 'views',
+        'stat.view': 'view',
         'stat.viewsCount': '{count} views',
         'stat.videos': 'videos',
         'stat.video': 'video',
@@ -6166,6 +6172,10 @@ function generateLanguageSelector() {
 let currentUser = null;
 let loginCheckPromise = null; // Promise that resolves when initial login check is complete
 let relayConnections = {};
+// Reconnect bookkeeping so flaky relays back off instead of hammering the network
+const relayReconnectAttempts = new Map();
+const relayReconnectTimers = new Map();
+const MAX_RELAY_RECONNECT_ATTEMPTS = 6;
 let currentView = 'home';
 let uploadedVideoHash = null;
 
@@ -9102,12 +9112,12 @@ function updateViewCountsInUI(viewCounts) {
     viewCounts.forEach((count, eventId) => {
         // Update video cards - always show view count, even if 0
         document.querySelectorAll(`.video-views[data-event-id="${eventId}"]`).forEach(el => {
-            el.textContent = ` • ${formatNumber(count)} ${t('stat.views')}`;
+            el.textContent = ` • ${formatViewCount(count)}`;
         });
         // Update video page view count
         const pageViewEl = document.getElementById(`video-views-${eventId}`);
         if (pageViewEl) {
-            pageViewEl.textContent = `${formatNumber(count)} ${t('stat.views')}`;
+            pageViewEl.textContent = `${formatViewCount(count)}`;
         }
     });
 }
@@ -9711,6 +9721,8 @@ function initSearchEnhancements() {
         if (e.key === 'Enter') {
             e.preventDefault();
             searchVideos();
+            // Collapse the mobile search field so results are visible
+            if (window.innerWidth <= 768) toggleMobileSearch(false);
         }
     });
 }
@@ -9994,13 +10006,17 @@ function monitorRelayConnections() {
             const isConnected = ws && ws.readyState === WebSocket.OPEN;
             relayStatus.set(url, isConnected ? 'connected' : 'disconnected');
 
-            if (!isConnected && reconnectAttempts < 2) {
+            // Respect the backoff: skip relays that are already retrying or that
+            // have been unreachable for a while (a fresh page load retries them)
+            const attempts = relayReconnectAttempts.get(url) || 0;
+            const isWaiting = relayReconnectTimers.has(url);
+
+            if (!isConnected && !isWaiting && attempts < MAX_RELAY_RECONNECT_ATTEMPTS && reconnectAttempts < 2) {
                 // Limit concurrent reconnection attempts to avoid hammering relays
                 reconnectAttempts++;
-                console.log(`Connection to ${url} lost, attempting to reconnect...`);
-                connectToRelay(url).catch(err =>
-                    console.error(`Failed to reconnect to ${url}:`, err)
-                );
+                connectToRelay(url).catch(() => {
+                    // Failure is logged once per relay by the socket handlers
+                });
             }
         });
 
@@ -11518,10 +11534,12 @@ function toggleUserMenu() {
         showLoginModal();
     } else {
         const dropdown = document.getElementById('userDropdown');
-        dropdown.classList.toggle('active');
+        const userBtn = document.getElementById('userBtn');
+        const active = dropdown.classList.toggle('active');
+        if (userBtn) userBtn.setAttribute('aria-expanded', String(active));
 
         // Close dropdown when clicking outside
-        if (dropdown.classList.contains('active')) {
+        if (active) {
             document.addEventListener('click', closeUserMenuOnClickOutside);
         }
     }
@@ -11531,6 +11549,8 @@ function closeUserMenuOnClickOutside(e) {
     const userMenu = document.getElementById('userMenu');
     if (!userMenu.contains(e.target)) {
         document.getElementById('userDropdown').classList.remove('active');
+        const userBtn = document.getElementById('userBtn');
+        if (userBtn) userBtn.setAttribute('aria-expanded', 'false');
         document.removeEventListener('click', closeUserMenuOnClickOutside);
     }
 }
@@ -14060,6 +14080,11 @@ function toggleSidebar() {
 
     sidebar.classList.toggle('expanded');
     overlay.classList.toggle('active');
+
+    const expanded = sidebar.classList.contains('expanded');
+    document.querySelectorAll('.menu-toggle').forEach(btn => {
+        btn.setAttribute('aria-expanded', String(expanded));
+    });
 }
 
 function closeSidebarOnNavigate() {
@@ -14068,8 +14093,41 @@ function closeSidebarOnNavigate() {
     if (sidebar.classList.contains('expanded')) {
         sidebar.classList.remove('expanded');
         overlay.classList.remove('active');
+        document.querySelectorAll('.menu-toggle').forEach(btn => {
+            btn.setAttribute('aria-expanded', 'false');
+        });
     }
 }
+
+// Below 768px the search field collapses into a header icon
+function toggleMobileSearch(force) {
+    const headerContent = document.querySelector('.header-content');
+    const toggle = document.getElementById('mobileSearchToggle');
+    const input = document.getElementById('searchInput');
+    if (!headerContent) return;
+
+    const open = typeof force === 'boolean' ? force : !headerContent.classList.contains('search-open');
+    headerContent.classList.toggle('search-open', open);
+    if (toggle) toggle.setAttribute('aria-expanded', String(open));
+
+    if (open) {
+        // Focus once the field is actually visible
+        requestAnimationFrame(() => input && input.focus());
+    } else if (input && document.activeElement === input) {
+        input.blur();
+    }
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') toggleMobileSearch(false);
+});
+
+document.addEventListener('click', (e) => {
+    const headerContent = document.querySelector('.header-content');
+    if (!headerContent || !headerContent.classList.contains('search-open')) return;
+    if (e.target.closest('.search-bar') || e.target.closest('#mobileSearchToggle')) return;
+    toggleMobileSearch(false);
+});
 
 // Close sidebar when clicking on any link inside it (using event delegation)
 document.getElementById('sidebar').addEventListener('click', (e) => {
@@ -15182,7 +15240,7 @@ async function loadLikedVideos() {
     ]);
 
     if (likedVideoIds.size === 0 && likedLiveATags.size === 0) {
-        videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noLikedVideosYet')}</p>`;
+        videoGrid.innerHTML = `<p class="empty-state">${t('empty.noLikedVideosYet')}</p>`;
         return;
     }
 
@@ -15247,7 +15305,7 @@ async function loadLikedVideos() {
     videoGrid.innerHTML = '';
 
     if (allVideos.length === 0 && likedLiveStreams.length === 0) {
-        videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noLikedVideosFound')}</p>`;
+        videoGrid.innerHTML = `<p class="empty-state">${t('empty.noLikedVideosFound')}</p>`;
         return;
     }
 
@@ -15331,7 +15389,7 @@ async function loadLikedVideos() {
             }
         }
     } else {
-        videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthLikedVideos')}</p>`;
+        videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthLikedVideos')}</p>`;
     }
 
     // Load profiles and reactions in batches
@@ -16302,7 +16360,7 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                 loadVideoViews(event.id).then(viewCount => {
                     // Update sidebar cards with view count
                     document.querySelectorAll(`.sidebar-video-card[data-event-id="${event.id}"] .video-views`).forEach(el => {
-                        el.textContent = ` • ${formatNumber(viewCount)} ${t('stat.views')}`;
+                        el.textContent = ` • ${formatViewCount(viewCount)}`;
                     });
                 });
             }
@@ -16788,7 +16846,7 @@ function createSidebarVideoCard(event, profile, reactions) {
                 <h4 class="sidebar-video-title">${videoData.title}</h4>
                 <div class="sidebar-video-meta">
                     <span class="sidebar-channel-name">${displayName}</span>
-                    <span class="sidebar-video-time">${formatTimestamp(event.created_at)}<span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatNumber(c)} ${t('stat.views')}` : ''; })()}</span></span>
+                    <span class="sidebar-video-time">${formatTimestamp(event.created_at)}<span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatViewCount(c)}` : ''; })()}</span></span>
                     ${isNSFW ? '<span style="color: #ff0000; font-size: 0.65rem;">NSFW</span>' : ''}
                     ${showCommunityWarning && !showNSFWOverlay ? '<span style="color: #ff9800; font-size: 0.65rem;">⚠</span>' : ''}
                 </div>
@@ -17067,7 +17125,7 @@ async function loadWatchHistory() {
     const history = getWatchHistory();
 
     if (history.length === 0) {
-        videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noWatchHistory')}</p>`;
+        videoGrid.innerHTML = `<p class="empty-state">${t('empty.noWatchHistory')}</p>`;
         return;
     }
 
@@ -17306,9 +17364,9 @@ async function loadWatchHistory() {
     // After a delay, check if no content found
     setTimeout(() => {
         if (renderedVideoIds.size === 0 && renderedShortIds.size === 0 && renderedLiveIds.size === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosInHistory')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosInHistory')}</p>`;
         } else if (renderedVideoIds.size === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthHistory')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthHistory')}</p>`;
         }
     }, 3000);
 
@@ -17321,7 +17379,7 @@ async function loadWatchHistory() {
 
         if (videos.length === 0 && shorts.length === 0) {
             shortsSection.style.display = 'none';
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noMatchingVideos')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noMatchingVideos')}</p>`;
             return;
         }
 
@@ -17349,7 +17407,7 @@ async function loadWatchHistory() {
                 }
             }
         } else {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthVideos')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthVideos')}</p>`;
         }
 
         observeLazyCards();
@@ -20187,11 +20245,21 @@ function connectToRelay(url) {
             ws.onopen = () => {
                 console.log(`Connected to ${url}`);
                 relayStatus.set(url, 'connected');
+                relayReconnectAttempts.delete(url);
+                const pending = relayReconnectTimers.get(url);
+                if (pending) {
+                    clearTimeout(pending);
+                    relayReconnectTimers.delete(url);
+                }
                 resolve(ws);
             };
 
             ws.onerror = (error) => {
-                console.error(`Failed to connect to ${url}:`, error);
+                // Only surface the first failure per relay so a dead relay does
+                // not flood the console on every retry
+                if (!relayReconnectAttempts.has(url)) {
+                    console.error(`Failed to connect to ${url}:`, error);
+                }
                 relayStatus.set(url, 'error');
                 delete relayConnections[url];
                 reject(error);
@@ -20202,17 +20270,30 @@ function connectToRelay(url) {
                 relayStatus.set(url, 'disconnected');
                 delete relayConnections[url];
 
-                // Attempt to reconnect after a delay (reduced from 5s to 3s)
-                setTimeout(() => {
-                    // Only reconnect if this URL is still in RELAY_URLS or WOT_RELAY_URLS
-                    const isActiveRelay = RELAY_URLS.includes(url) || WOT_RELAY_URLS.includes(url) || PUBLISH_ONLY_RELAYS.includes(url);
-                    if (isActiveRelay && !relayConnections[url]) {
-                        console.log(`Attempting to reconnect to ${url}`);
-                        connectToRelay(url).catch(err =>
-                            console.error(`Reconnection to ${url} failed:`, err)
-                        );
-                    }
-                }, 3000);
+                // Only reconnect for relays we actually use
+                const isActiveRelay = RELAY_URLS.includes(url) || WOT_RELAY_URLS.includes(url) || PUBLISH_ONLY_RELAYS.includes(url);
+                if (!isActiveRelay || relayConnections[url] || relayReconnectTimers.has(url)) return;
+
+                const attempts = relayReconnectAttempts.get(url) || 0;
+                if (attempts >= MAX_RELAY_RECONNECT_ATTEMPTS) {
+                    // Give up quietly; the browser `online` event or a manual
+                    // reload will retry. Avoids an endless reconnect storm.
+                    relayStatus.set(url, 'offline');
+                    return;
+                }
+
+                // Exponential backoff: 3s, 6s, 12s, 24s, 48s, 60s (capped)
+                const delay = Math.min(3000 * Math.pow(2, attempts), 60000);
+                relayReconnectAttempts.set(url, attempts + 1);
+
+                const timer = setTimeout(() => {
+                    relayReconnectTimers.delete(url);
+                    if (relayConnections[url]) return;
+                    connectToRelay(url).catch(() => {
+                        // Failure already logged by ws.onerror; keep the console quiet
+                    });
+                }, delay);
+                relayReconnectTimers.set(url, timer);
             };
 
             ws.onmessage = (event) => {
@@ -20230,6 +20311,14 @@ function connectToRelay(url) {
         }
     });
 }
+
+// When the network comes back, reset the backoff counters and try again
+window.addEventListener('online', () => {
+    relayReconnectAttempts.clear();
+    relayReconnectTimers.forEach(timer => clearTimeout(timer));
+    relayReconnectTimers.clear();
+    initializeRelayConnections();
+});
 
 // Handle messages from relays
 function handleRelayMessage(relayUrl, message) {
@@ -20810,7 +20899,7 @@ async function displayVideosStream(title, filter, clientFilter = null, container
         videoGrid.querySelectorAll('.skeleton-card').forEach(s => s.remove());
 
         if (videoEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosFound')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosFound')}</p>`;
         }
 
         if (profileQueue.size > 0) {
@@ -21151,6 +21240,13 @@ function formatNumber(num) {
         return `${(num / 1000).toFixed(1)}K`;
     }
     return num.toString();
+}
+
+// "1 view" / "12 views" — pluralised, translated, abbreviated
+function formatViewCount(count) {
+    const numeric = Number(count) || 0;
+    const unit = numeric === 1 ? t('stat.view') : t('stat.views');
+    return `${formatNumber(numeric)} ${unit}`;
 }
 
 // Send reaction event
@@ -22891,7 +22987,7 @@ function renderTrendingVideosIncremental(trendingVideos, renderedVideoIds) {
         }
     } else if (trendingVideos.length === 0) {
         const periodText = currentTrendingPeriod === 'today' ? 'today' : 'this week';
-        trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">No trending videos ${periodText}.</p>`;
+        trendingGrid.innerHTML = `<p class="empty-state">No trending videos ${periodText}.</p>`;
     }
 }
 
@@ -22920,7 +23016,7 @@ function renderTrendingVideosOptimized(trendingVideos, renderedVideoIds) {
     // Handle empty state
     if (videosToRender.length === 0) {
         const periodText = currentTrendingPeriod === 'today' ? 'today' : 'this week';
-        trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">No trending videos ${periodText}.</p>`;
+        trendingGrid.innerHTML = `<p class="empty-state">No trending videos ${periodText}.</p>`;
         return;
     }
 
@@ -23528,7 +23624,7 @@ async function loadTrendingSectionGrid() {
             // Use :not(.skeleton-card) to exclude skeleton loaders from the check
             if (!trendingGrid.querySelector('.video-card:not(.skeleton-card)')) {
                 const periodText = currentTrendingPeriod === 'today' ? 'today' : 'this week';
-                trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">No trending videos ${periodText}.</p>`;
+                trendingGrid.innerHTML = `<p class="empty-state">No trending videos ${periodText}.</p>`;
             }
             return;
         }
@@ -23543,7 +23639,7 @@ async function loadTrendingSectionGrid() {
     } catch (error) {
         console.error('Failed to load trending videos:', error);
         if (!trendingGrid.querySelector('.video-card')) {
-            trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.failedLoadTrending')}</p>`;
+            trendingGrid.innerHTML = `<p class="empty-state">${t('empty.failedLoadTrending')}</p>`;
         }
     }
 }
@@ -24072,7 +24168,7 @@ function createShortCard(event, profile, reactions, showOwnerActions = false) {
                 <h3 class="video-title" onclick="${showBlurred ? (overlayType === 'nsfw' ? `showNSFWModal('playVideo', '${event.id}')` : `showRatioedModal('${event.id}')`) : `navigateTo('/video/${event.id}')`}">${escapeHtml(title)}</h3>
                 <div class="video-meta">
                     ${formatTimestamp(event.created_at)}
-                    <span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatNumber(c)} ${t('stat.views')}` : ''; })()}</span>
+                    <span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatViewCount(c)}` : ''; })()}</span>
                     ${isNSFW ? ' • <span style="color: #ff0000;">NSFW</span>' : ''}
                     <span class="community-warning-indicator" style="${showCommunityWarning && !showNSFWOverlay ? '' : 'display: none;'}"> • <span style="color: #ff9800;">Community Warning</span></span>
                 </div>
@@ -24439,7 +24535,7 @@ async function loadLatestVideosSection() {
         renderProgressively();
 
         if (videos.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosFound')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosFound')}</p>`;
             return;
         }
 
@@ -24537,7 +24633,7 @@ async function loadTrendingSection() {
         if (trendingVideos.length > 0) {
             await renderTrendingVideos(trendingVideos);
         } else if (!hasRendered) {
-            trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noTrendingVideos')}</p>`;
+            trendingGrid.innerHTML = `<p class="empty-state">${t('empty.noTrendingVideos')}</p>`;
         }
     } catch (error) {
         console.error('Failed to load trending videos:', error);
@@ -24570,7 +24666,7 @@ function renderTrendingVideos(trendingVideos) {
         // Load profiles immediately
         trendingVideos.forEach(event => loadProfileAndUpdateCards(event.pubkey));
     } else {
-        trendingGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noTrendingVideos')}</p>`;
+        trendingGrid.innerHTML = `<p class="empty-state">${t('empty.noTrendingVideos')}</p>`;
     }
 }
 
@@ -24785,7 +24881,7 @@ async function loadFollowing() {
 
             if (users.length === 0) {
                 if (followingUsersGrid.children.length === 0) {
-                    followingUsersGrid.innerHTML = `<p style="color: var(--text-secondary); grid-column: 1/-1; text-align: center;">${t('empty.noMatchingUsers')}</p>`;
+                    followingUsersGrid.innerHTML = `<p class="empty-state">${t('empty.noMatchingUsers')}</p>`;
                 }
                 viewMoreContainer.style.display = 'none';
                 return;
@@ -25253,9 +25349,9 @@ async function loadFollowing() {
         }
 
         if (videoEvents.length === 0 && shortEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFollowingVideos')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFollowingVideos')}</p>`;
         } else if (videoEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthFollowing')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthFollowing')}</p>`;
         }
 
         // Sort and cache shorts, show View More if needed
@@ -25760,9 +25856,9 @@ async function displayVideosStreamWithDrafts(title, filter) {
         }
 
         if (videoEvents.length === 0 && shortEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosUploadFirst')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosUploadFirst')}</p>`;
         } else if (videoEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthVideos')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthVideos')}</p>`;
         }
 
         if (profileQueue.size > 0) loadProfilesBatch();
@@ -25853,7 +25949,7 @@ function setupMyVideosSearch(videoEvents, shortEvents) {
                 } else {
                     liveSection.style.display = query ? 'block' : (liveStreams.length > 0 ? 'block' : 'none');
                     if (query && liveStreams.length > 0) {
-                        liveGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noMatchingLiveStreams')}</p>`;
+                        liveGrid.innerHTML = `<p class="empty-state">${t('empty.noMatchingLiveStreams')}</p>`;
                     }
                 }
             }
@@ -25871,8 +25967,8 @@ function setupMyVideosSearch(videoEvents, shortEvents) {
                 }
             } else {
                 videoGrid.innerHTML = query
-                    ? `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noMatchingVideos')}</p>`
-                    : `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthVideos')}</p>`;
+                    ? `<p class="empty-state">${t('empty.noMatchingVideos')}</p>`
+                    : `<p class="empty-state">${t('empty.noFullLengthVideos')}</p>`;
             }
 
             // Re-render shorts
@@ -25895,7 +25991,7 @@ function setupMyVideosSearch(videoEvents, shortEvents) {
             } else {
                 shortsSection.style.display = query ? 'block' : 'none';
                 if (query) {
-                    shortsGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noMatchingShorts')}</p>`;
+                    shortsGrid.innerHTML = `<p class="empty-state">${t('empty.noMatchingShorts')}</p>`;
                 }
             }
 
@@ -27861,9 +27957,9 @@ async function loadTag(tag) {
         videoGrid.querySelectorAll('.skeleton-card').forEach(s => s.remove());
 
         if (videoEvents.length === 0 && shortEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosForTag')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosForTag')}</p>`;
         } else if (videoEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noFullLengthForTag')}</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">${t('empty.noFullLengthForTag')}</p>`;
         }
 
         if (profileQueue.size > 0) loadProfilesBatch();
@@ -27941,7 +28037,7 @@ async function handleDelete(eventId) {
                             if (videoGrid && videoGrid.querySelectorAll('.video-card').length === 0) {
                                 const existingMsg = videoGrid.querySelector('p');
                                 if (!existingMsg) {
-                                    videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noVideosUploadFirst')}</p>`;
+                                    videoGrid.innerHTML = `<p class="empty-state">${t('empty.noVideosUploadFirst')}</p>`;
                                 }
                             }
 
@@ -29877,7 +29973,7 @@ async function loadProfile(pubkey) {
 
         }, () => {
             if (videoEvents.length === 0) {
-                videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">${t('empty.noUploadedVideos')}</p>`;
+                videoGrid.innerHTML = `<p class="empty-state">${t('empty.noUploadedVideos')}</p>`;
             }
         });
 
@@ -30521,9 +30617,9 @@ async function performSearch(query) {
         }
 
         if (videoEvents.length === 0 && shortEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">No videos found matching "${query}".</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">No videos found matching "${query}".</p>`;
         } else if (videoEvents.length === 0) {
-            videoGrid.innerHTML = `<p style="text-align: center; color: var(--text-secondary); grid-column: 1/-1;">No full-length videos found matching "${query}".</p>`;
+            videoGrid.innerHTML = `<p class="empty-state">No full-length videos found matching "${query}".</p>`;
         }
 
         if (profileQueue.size > 0) {
@@ -31444,11 +31540,11 @@ async function playVideo(eventId, skipNSFWCheck = false, skipRatioedCheck = fals
         loadVideoViews(eventId).then(viewCount => {
             const viewsElement = document.getElementById(`video-views-${eventId}`);
             if (viewsElement) {
-                viewsElement.textContent = `${formatNumber(viewCount)} ${t('stat.views')}`;
+                viewsElement.textContent = `${formatViewCount(viewCount)}`;
             }
             // Update any video cards on the page with this video
             document.querySelectorAll(`.video-views[data-event-id="${eventId}"]`).forEach(el => {
-                el.textContent = ` • ${formatNumber(viewCount)} ${t('stat.views')}`;
+                el.textContent = ` • ${formatViewCount(viewCount)}`;
             });
         });
 
@@ -34969,7 +35065,7 @@ function createVideoCard(event, profile, reactions, isTrending = false, trending
                 <h3 class="video-title" onclick="${showBlurred ? (overlayType === 'nsfw' ? `showNSFWModal('playVideo', '${event.id}')` : `showRatioedModal('${event.id}')`) : `navigateTo('/video/${event.id}')`}">${videoData.title}</h3>
                 <div class="video-meta">
                     ${formatTimestamp(event.created_at)}
-                    <span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatNumber(c)} ${t('stat.views')}` : ''; })()}</span>
+                    <span class="video-views" data-event-id="${event.id}">${(() => { const c = getCachedViewCount(event.id); return c !== null ? ` • ${formatViewCount(c)}` : ''; })()}</span>
                     ${isNSFW ? ' • <span style="color: #ff0000;">NSFW</span>' : ''}
                     <span class="community-warning-indicator" style="${showCommunityWarning && !showNSFWOverlay ? '' : 'display: none;'}"> • <span style="color: #ff9800;">Community Warning</span></span>
                 </div>
@@ -37935,7 +38031,7 @@ async function loadLiveFeed() {
         // Render live streams
         const liveNowGrid = document.getElementById('live-now-grid');
         if (liveStreams.length === 0) {
-            liveNowGrid.innerHTML = `<p style="color: var(--text-secondary); text-align: center; grid-column: 1/-1;">${t('empty.noLiveNow')}</p>`;
+            liveNowGrid.innerHTML = `<p class="empty-state">${t('empty.noLiveNow')}</p>`;
         } else {
             liveNowGrid.innerHTML = '';
             const liveEventIds = [];

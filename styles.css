@@ -96,6 +96,15 @@ header {
     align-items: center;
 }
 
+/* Search icon is only needed once the search field collapses (mobile) */
+.header-actions .mobile-search-toggle {
+    display: none;
+}
+
+.logo-text {
+    margin-left: 0.25rem;
+}
+
 .upload-btn {
     padding: 0.5rem 1rem;
     background: #1da1f2;
@@ -3833,6 +3842,24 @@ nostr-zap {
         display: flex;
         align-items: center;
     }
+
+    /* Comfortable tap targets for the header controls */
+    .menu-toggle,
+    .notification-toggle,
+    .user-btn,
+    .upload-btn.create-btn {
+        min-width: 44px;
+        min-height: 44px;
+        justify-content: center;
+    }
+
+    /* Legal links in the sidebar footer were only 22px tall */
+    .sidebar-footer-links a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 0.35rem;
+    }
 }
 
 @supports (-webkit-touch-callout: none) {
@@ -4134,6 +4161,7 @@ nostr-zap {
         display: flex;
         flex-wrap: wrap;
         gap: 0.5rem;
+        position: relative;
     }
 
     .menu-toggle {
@@ -4144,12 +4172,31 @@ nostr-zap {
         order: 2;
     }
 
+    /* Search collapses behind an icon below 768px so the header stays compact */
+    .header-actions .mobile-search-toggle {
+        display: flex;
+    }
+
     .search-bar {
+        display: none;
         order: 4;
         justify-self: auto;
         flex: 0 0 100%;
         width: 100%;
         max-width: none;
+    }
+
+    .header-content.search-open .search-bar {
+        display: flex;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        padding: 0.5rem 1rem 0.75rem;
+        background: var(--bg-secondary);
+        border-bottom: 1px solid var(--border);
+        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+        z-index: 5;
     }
 
     .upload-btn {
@@ -4316,7 +4363,33 @@ nostr-zap {
     }
 }
 
+@media (max-width: 420px) {
+    /* Tighten spacing so the header still fits on one row on small phones */
+    header {
+        padding: 0.5rem;
+    }
+
+    .header-content,
+    .header-actions {
+        gap: 0.25rem;
+    }
+}
+
 @media (max-width: 480px) {
+    /* Phone widths: keep only the mark so the header fits in one row */
+    .header-content .logo .logo-text {
+        display: none;
+    }
+
+    .header-content .logo svg {
+        width: 34px;
+        height: 34px;
+    }
+
+    .header-content {
+        gap: 0.375rem;
+    }
+
     /* Even smaller title on mobile */
     .video-details h1,
     .live-stream-details h1 {
@@ -5463,21 +5536,40 @@ body {
 }
 
 /* Accessibility - Focus States */
-.sidebar-item:focus,
-.video-card:focus,
-button:focus,
-a:focus {
+/* :focus-visible keeps keyboard focus rings while avoiding outlines on mouse clicks */
+.sidebar-item:focus-visible,
+.video-card:focus-visible,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 /* Exclude logo from focus outline */
-a.logo:focus {
+a.logo:focus,
+a.logo:focus-visible {
     outline: none;
 }
 
-.video-card:focus {
+.video-card:focus-visible {
     outline-offset: 4px;
+}
+
+/* Empty states (no videos, no results, ...) */
+.empty-state {
+    grid-column: 1 / -1;
+    text-align: center;
+    color: var(--text-secondary);
+    padding: 3rem 1.5rem;
+    margin: 0;
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+    background: rgba(127, 127, 127, 0.04);
+    line-height: 1.5;
 }
 
 /* Improved Error States */

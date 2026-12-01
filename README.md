@@ -93,6 +93,15 @@ Please feel free to submit a Pull Request.
 4. Push to the branch
 5. Open a Pull Request
 
+### Local development
+
+Plebs is a plain static site — no build step is required. Serve the project root
+with any static file server and open `index.html`.
+
+`public/` holds symlinks to `styles.css`, `app.js`, `peertube.js` and `images/`
+so that static hosts (and the Shakespeare preview) pick up the assets when only
+`index.html` is emitted. Keep editing the files in the repository root.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

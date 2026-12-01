@@ -5,7 +5,10 @@
   "main": "app.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "build:nsite": "node tools/nsite/build.mjs",
+    "preview:nsite": "node tools/nsite/serve.mjs",
+    "deploy:nsite": "nsyte deploy dist-nsite --fallback=/index.html"
   },
   "repository": {
     "type": "git",

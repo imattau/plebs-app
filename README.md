@@ -112,6 +112,24 @@ build steps do not follow directory symlinks; refresh them if the artwork change
 Prefer no local setup? [Edit this project with Shakespeare](https://shakespeare.diy/clone?url=nostr%3A%2F%2Fnpub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q%2Frelay.ngit.dev%2Fplebs-app)
 in the browser and chat your way to changes.
 
+### nsite (NIP-5A)
+
+The same files also publish as a Nostr site — a NIP-5A bundle with `d=plebs`
+(kind 35128), addressed as `nsite://<npub>/plebs/`:
+
+```bash
+npm run build:nsite     # dist-nsite/ + dist-nsite.manifest.json
+npm run preview:nsite   # http://plebs.localhost:4174, hash-checked blobs
+npm run deploy:nsite    # nsyte deploy dist-nsite --fallback=/index.html
+```
+
+`tools/nsite/` copies just the files a browser needs, hashes each one, and
+writes the manifest `nsyte` publishes. `public/` and the metadata files are
+excluded: symlinks cannot carry a NIP-5A path tag, and nothing outside the site
+belongs in a signed manifest. `.nsite/config.json` holds the relays, Blossom
+servers and gateway used for publishing.
+
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

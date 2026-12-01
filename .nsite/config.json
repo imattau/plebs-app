@@ -1,0 +1,15 @@
+{
+  "$schema": "https://nsyte.run/schemas/config.schema.json",
+  "id": "plebs",
+  "title": "Plebs",
+  "description": "Censorship-resistant, decentralized video on Nostr.",
+  "relays": [
+    "wss://relay.ditto.pub/",
+    "wss://relay.dreamith.to/",
+    "wss://nos.lol/",
+    "wss://relay.primal.net/"
+  ],
+  "servers": ["https://blossom.primal.net", "https://cdn.satellite.earth"],
+  "fallback": "/index.html",
+  "gatewayHostnames": ["nsite.lol"]
+}

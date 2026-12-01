@@ -3,6 +3,9 @@ import pluginJs from "@eslint/js";
 
 export default [
   {
+    ignores: ["node_modules/**", "dist/**", "dist-nsite/**"],
+  },
+  {
     languageOptions: { 
         globals: {
             ...globals.browser,
@@ -12,6 +15,14 @@ export default [
     }
   },
   pluginJs.configs.recommended,
+  {
+    files: ["tools/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
   {
     rules: {
         "no-unused-vars": "warn",

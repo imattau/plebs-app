@@ -6521,6 +6521,25 @@ const NIP53_LIVE_CHAT_KIND = 1311;    // Live chat messages
 // All content kinds including live
 const ALL_CONTENT_KINDS = [...ALL_VIDEO_KINDS, NIP53_LIVE_EVENT_KIND];
 
+// ===== NSFW detection =====
+// Adult content is marked in a few different ways across clients, so the check
+// below understands all of the common shapes. It is deliberately the single
+// source of truth: cards, players and filters all call isVideoNSFW() so a
+// video is blurred on its first paint, not after a later re-render.
+const NSFW_WARNING_KEYWORDS = [
+    'nsfw', 'nsfl', 'porn', 'xxx', 'nude', 'naked',
+    'sex', 'explicit', 'adult', '18+', 'onlyfans'
+];
+
+// Warning reasons that are known *not* to be adult content
+const SAFE_WARNING_KEYWORDS = [
+    'violence', 'gore', 'blood', 'death', 'spoiler', 'flashing',
+    'loud', 'disturbing', 'politics', 'spam', 'scam', 'drug'
+];
+
+// Some clients only add a topic tag instead of a content warning
+const NSFW_TOPIC_TAGS = ['nsfw', 'nsfl', 'porn', 'xxx', 'adult', 'nudity'];
+
 // Live stream state
 let currentLiveChat = {
     streamId: null,        // Current stream ID being viewed
@@ -7968,7 +7987,8 @@ function parseNip71VideoEvent(event) {
         publishedAt: event.created_at,
         isShort: isNip71ShortKind(event.kind),
         kind: event.kind,
-        peertube: null
+        peertube: null,
+        isNSFW: isVideoNSFW(event)
     };
 
     for (const tag of tags) {
@@ -8075,11 +8095,8 @@ function parseNip71VideoEvent(event) {
                     videoData.tags.push(tag[1]);
                 }
                 break;
-        case 'content-warning':
-            videoData.isNSFW = tag[1] === 'nsfw';
-            break;
+        }
     }
-}
 
     videoData.peertube = extractPeertubeInfo(tags);
 
@@ -24449,7 +24466,7 @@ function createShortCard(event, profile, reactions, showOwnerActions = false) {
     const nip05 = profile?.nip05 || '';
 
     // Check NSFW and community warning states
-    const isNSFW = videoData.isNSFW || false;
+    const isNSFW = isVideoNSFW(event);
     const isRatioed = isVideoRatioed(reactions || {});
 
     // Track whether profile has been checked
@@ -35100,7 +35117,8 @@ function parseVideoEvent(event) {
         tags: [],
         author: event.pubkey,
         fallbackUrls: [],
-        peertube: null
+        peertube: null,
+        isNSFW: isVideoNSFW(event)
     };
 
     for (const tag of tags) {
@@ -35191,10 +35209,37 @@ function parseVideoEvent(event) {
     return videoData.title ? videoData : null;
 }
 
-// Check if video is NSFW (case-insensitive check for content-warning value)
+// Does a single tag mark the event as adult content?
+// Handles NIP-36 content-warning values (any case) and topic tags such as
+// ["t", "nsfw"] that many clients publish instead of a warning.
+function tagLooksNsfw(tag) {
+    if (!Array.isArray(tag) || !tag[0]) return false;
+
+    const name = String(tag[0]).toLowerCase();
+    const value = String(tag[1] || '').trim().toLowerCase();
+
+    if (name === 'content-warning' || name === 'content_warning') {
+        // A warning with no reason: we cannot tell, so treat it as adult content
+        if (!value) return true;
+        if (NSFW_WARNING_KEYWORDS.some(keyword => value.includes(keyword))) return true;
+        // Known non-adult warnings (violence, spoilers, ...) stay unblurred
+        if (SAFE_WARNING_KEYWORDS.some(keyword => value.includes(keyword))) return false;
+        // Unknown reason: be safe rather than sorry
+        return true;
+    }
+
+    if (name === 't' || name === 'hashtag') {
+        return NSFW_TOPIC_TAGS.includes(value);
+    }
+
+    return false;
+}
+
+// Check if a video (or live stream) is NSFW, whatever way it was marked
 function isVideoNSFW(event) {
-    const tags = event.tags || [];
-    return tags.some(tag => tag[0] === 'content-warning' && tag[1]?.toLowerCase() === 'nsfw');
+    const tags = event?.tags;
+    if (!Array.isArray(tags)) return false;
+    return tags.some(tagLooksNsfw);
 }
 
 // Invalid patterns for NIP-05 validation
@@ -36355,7 +36400,7 @@ function parseLiveEvent(event) {
             proof: t[4] || ''
         })),
         tags: getTags('t').map(t => t[1]).filter(t => t !== 'pv69420'),
-        isNSFW: event.tags.some(t => t[0] === 'content-warning'),
+        isNSFW: isVideoNSFW(event),
         pinnedMessage: getTag('pinned'),
         zapGoal: parseInt(getTag('goal')) || 0,
         zapGoalSince: parseInt(getTag('goal_since')) || 0,

@@ -1,3 +1,11 @@
+## v2.7.38 - 2026-12-02
+
+Fix: NSFW videos are blurred on their very first paint — shorts used to render sharp and only get blurred after profile validation
+Fix: one NSFW detector for every view (cards, shorts, sidebar, player, live) so no view can disagree about what is marked
+Fix: NSFW detection understands the usual variations — content-warning in any casing, reasons like "nudity"/"sexual"/"porn"/"adult"/"18+", a warning with no reason, and "#t nsfw" topic tags
+Fix: kind-1 videos now carry an NSFW flag too, so legacy uploads are treated like NIP-71 ones
+Fix: live streams use the same detector instead of blurring on any content-warning
+
 ## v2.7.37 - 2026-12-02
 
 Add: "Use my relay list (NIP-65)" in Relay Settings — read and publish through your own kind 10002 relays

@@ -15264,9 +15264,15 @@ async function handleRoute() {
             }
         }
 
-        try {
-            const profile = await fetchUserProfile(pubkey);
-            if (profile) {
+        // Render the profile straight away - loadProfile paints from cache and
+        // streams videos in. Waiting for the kind-0 here just delayed the page.
+        loadProfile(pubkey);
+
+        // Metadata (title/OG tags) fills in when the profile arrives
+        fetchUserProfile(pubkey).then(profile => {
+            if (!profile) return;
+
+            try {
                 const displayName = profile?.name || profile?.display_name || `User ${pubkey.slice(0, 8)}`;
                 const about = profile?.about || '';
                 const avatarUrl = profile?.picture || profile?.avatar || '';
@@ -15286,12 +15292,12 @@ async function handleRoute() {
                     "image": avatarUrl || undefined,
                     "url": window.location.href  // Use full URL including hash
                 });
+            } catch (error) {
+                console.error('Failed to apply profile metadata:', error);
             }
-        } catch (error) {
+        }).catch(error => {
             console.error('Failed to fetch profile metadata:', error);
-        }
-
-        loadProfile(pubkey);
+        });
     } else if (pathParts[0] === 'tag' && pathParts[1]) {
         const originalTag = pathParts[1];
         const normalizedTag = originalTag.toLowerCase();

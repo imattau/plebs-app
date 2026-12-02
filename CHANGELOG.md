@@ -5,6 +5,11 @@ Fix: the acceptance is no longer a browser-only flag — it lands in the same pa
 Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
 Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
 
+## v2.7.44 - 2026-12-03
+
+Fix: opening a profile no longer waits for the kind-0 event — the router called loadProfile only after fetching the profile for meta tags, so a cold profile showed nothing for ~2.7s. The page (header + skeleton grid) now appears in ~120ms and the metadata lands in the background
+Fix: profile videos paint as relay events arrive (first card ~250-380ms after navigation, full grid ~500ms once the relay pool is warm); event-to-card latency is a single callback
+
 ## v2.7.43 - 2026-12-03
 
 Fix: profile pages resolve their videos ~10x faster — first card in ~0.2-0.5s instead of ~3s, whole grid by ~1s instead of ~6.5s

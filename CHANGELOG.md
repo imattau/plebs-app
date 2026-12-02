@@ -1,3 +1,12 @@
+## v2.7.45 - 2026-12-03
+
+Fix: comments from muted accounts now disappear when the mute list arrives after the comments rendered — previously they stayed visible until the page was reloaded (the most visible gap)
+Fix: comment hiding keeps the replies other people left under it, and "Show" restores the comment without dropping that thread
+Fix: the mute check now covers every surface at render time, not just feeds — comments, live chat, notifications, profile grids, live/scheduled stream cards and Up Next autoplay
+Fix: mute state is no longer gated on the "list loaded" flag, so content that renders while the list is still arriving is hidden too
+Fix: the newest kind 10000 wins instead of whichever relay answered last, so a stale copy can't resurrect muted accounts
+Fix: switching accounts can't inherit the previous account's mute cache
+
 ## v2.7.43 - 2026-12-02
 
 Fix: "Don't ask again" on the NSFW and community-warning dialogs is now stored in your synced settings, so the encrypted NIP-78 copy carries it and your other devices stop asking too

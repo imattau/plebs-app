@@ -6264,6 +6264,8 @@ const corsFailedUrls = new Set();
 // Mute list cache (NIP-51 kind 10000)
 let mutedUsersCache = new Set();
 let muteListLoaded = false;
+// Which account the cache belongs to, so switching accounts cannot inherit it
+let muteListOwner = null;
 // Session-based "temporarily show" for muted user content
 let sessionUnhiddenMutedUsers = new Set();
 
@@ -11374,6 +11376,7 @@ function clearStoredLogin() {
     // Clear mute list cache
     mutedUsersCache.clear();
     muteListLoaded = false;
+    muteListOwner = null;
     sessionUnhiddenMutedUsers.clear();
     updateUserInterface();
 }
@@ -15850,6 +15853,7 @@ async function loadNotifications() {
 
             const item = document.createElement('div');
             item.className = 'notification-item';
+            item.dataset.pubkey = notificationPubkey;
             item.innerHTML = `
                 <div class="notification-content">
                     <div class="notification-author">
@@ -17350,8 +17354,8 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                 if (videoHash) usedHashes.add(videoHash);
             }
 
-            // Set next video data from first rendered video
-            if (renderedIds.size === 1) {
+            // Set next video data from the first visible video
+            if (!nextVideoData && !shouldHideMutedContent(event.pubkey)) {
                 const videoData = parseVideoEvent(event);
                 const reactions = reactionsCache.get(event.id) || {};
                 const isNSFW = isVideoNSFW(event);
@@ -24446,11 +24450,14 @@ async function loadLiveNowSection() {
         // Sort by viewer count (most viewers first)
         liveStreams.sort((a, b) => (b.liveData.currentParticipants || 0) - (a.liveData.currentParticipants || 0));
 
+        // Skip muted streamers before slicing so the row still fills up
+        const visibleStreams = liveStreams.filter(({ event }) => !shouldHideMutedContent(event.pubkey));
+
         // Cache for View More
-        cachedLiveStreams = liveStreams;
+        cachedLiveStreams = visibleStreams;
 
         // Show up to maxInitialCards live streams initially
-        const streamsToShow = liveStreams.slice(0, maxInitialCards);
+        const streamsToShow = visibleStreams.slice(0, maxInitialCards);
         const liveEventIds = [];
 
         for (const { event, liveData } of streamsToShow) {
@@ -29750,7 +29757,15 @@ async function fetchMuteList() {
     if (!currentUser) {
         mutedUsersCache.clear();
         muteListLoaded = false;
+        muteListOwner = null;
         return;
+    }
+
+    // A cache left over from another account must not be applied to this one
+    if (muteListOwner !== currentUser.pubkey) {
+        mutedUsersCache.clear();
+        muteListOwner = currentUser.pubkey;
+        muteListLoaded = false;
     }
 
     const filter = {
@@ -29759,25 +29774,56 @@ async function fetchMuteList() {
         limit: 1
     };
 
+    // Several relays can answer; keep the newest list instead of letting the
+    // slowest (possibly stale) copy win, which would resurrect muted accounts
+    let newestEvent = null;
+
     await new Promise((resolve) => {
         queryEvents(filter, (event) => {
-            mutedUsersCache.clear();
-            const pTags = event.tags.filter(tag => tag[0] === 'p');
-            pTags.forEach(tag => mutedUsersCache.add(tag[1]));
+            if (!newestEvent || (event.created_at || 0) > (newestEvent.created_at || 0)) {
+                newestEvent = event;
+            }
         }, resolve);
     });
 
+    if (newestEvent) {
+        mutedUsersCache.clear();
+        newestEvent.tags
+            .filter(tag => tag[0] === 'p' && tag[1])
+            .forEach(tag => mutedUsersCache.add(tag[1]));
+    }
+
     muteListLoaded = true;
 
-    // The list can arrive after feeds have already rendered — clear those cards
     if (mutedUsersCache.size > 0) {
+        // The list can arrive after content has already rendered — clear it all
         purgeMutedContentFromFeeds();
+        filterMutedCommentsInDOM();
+        filterMutedNotificationsInDOM();
+        if (currentView === 'live') {
+            filterMutedChatMessages();
+        }
+        refreshMutedProfileViewIfNeeded();
     }
+}
 
-    // Re-filter live chat messages if currently on live stream page
-    if (currentView === 'live') {
-        filterMutedChatMessages();
-    }
+// If the mute list lands while a now-muted profile is on screen, swap their
+// grids for the "is muted" notice (same markup the profile route renders)
+function refreshMutedProfileViewIfNeeded() {
+    const match = (window.location.hash || '').match(/^#\/profile\/([0-9a-f]{64})/i);
+    if (!match || !shouldHideMutedContent(match[1])) return;
+
+    const pubkey = match[1];
+    const videoGrid = document.getElementById('profileVideoGrid');
+    if (!videoGrid || videoGrid.querySelector('[data-muted-notice]')) return;
+
+    const profile = profileCache.get(pubkey);
+    videoGrid.innerHTML = mutedProfileNoticeHTML(pubkey, profile?.name || profile?.display_name);
+
+    const shortsSection = document.getElementById('profileShortsSection');
+    if (shortsSection) shortsSection.style.display = 'none';
+    const liveSection = document.getElementById('profileLiveSection');
+    if (liveSection) liveSection.style.display = 'none';
 }
 
 // Re-filter chat messages to hide any from newly-identified muted users
@@ -29811,9 +29857,11 @@ function filterMutedChatMessages() {
     });
 }
 
-// Check if a user is muted
+// Check if a user is muted.
+// The mute list is filled before muteListLoaded flips, and comments/chat can
+// render in that window, so consult the cache directly instead of the flag.
 function isUserMuted(pubkey) {
-    if (!currentUser || !muteListLoaded) return false;
+    if (!currentUser || !pubkey) return false;
     return mutedUsersCache.has(pubkey);
 }
 
@@ -29837,28 +29885,79 @@ async function handleChatMute(pubkey) {
     }
 }
 
+// Markup for a comment we are hiding because its author is muted
+function mutedCommentPlaceholderHTML(pubkey, commentId) {
+    return `
+        <div class="muted-placeholder-content muted-comment">
+            <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
+            <span>Comment from muted user hidden</span>
+            <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${commentId || ''}', '${pubkey}')">
+                Show
+            </button>
+        </div>
+    `;
+}
+
+// Swap an already-rendered comment for the muted placeholder, keeping its
+// thread depth and any replies so the conversation stays in place
+function markCommentAsMuted(commentEl, pubkey) {
+    if (!commentEl) return;
+    const commentId = commentEl.dataset.commentId || '';
+    const depth = Math.min(parseInt(commentEl.dataset.depth || '0', 10) || 0, 3);
+
+    // Replies live inside this element — keep them visible
+    let childrenContainer = null;
+    for (const child of commentEl.children) {
+        if (child.classList && child.classList.contains('comment-children')) {
+            childrenContainer = child;
+            break;
+        }
+    }
+
+    commentEl.className = 'comment muted-comment-placeholder';
+    commentEl.dataset.commentId = commentId;
+    commentEl.dataset.pubkey = pubkey;
+    commentEl.dataset.depth = String(depth);
+    commentEl.innerHTML = mutedCommentPlaceholderHTML(pubkey, commentId);
+    if (childrenContainer) commentEl.appendChild(childrenContainer);
+}
+
+// Hide every comment on screen that belongs to a muted account.
+// Runs when the mute list arrives after comments have rendered, and after a mute.
+function filterMutedCommentsInDOM() {
+    if (!currentUser || mutedUsersCache.size === 0) return 0;
+
+    const comments = document.querySelectorAll('.comment[data-pubkey]:not(.muted-comment-placeholder)');
+    let hidden = 0;
+    comments.forEach(commentEl => {
+        const pubkey = commentEl.dataset.pubkey;
+        if (!shouldHideMutedContent(pubkey)) return;
+        markCommentAsMuted(commentEl, pubkey);
+        hidden++;
+    });
+    return hidden;
+}
+
+// Drop notification rows from muted accounts when the list arrives while the
+// notifications dialog is open
+function filterMutedNotificationsInDOM() {
+    if (!currentUser || mutedUsersCache.size === 0) return 0;
+
+    const items = document.querySelectorAll('#notificationsList .notification-item[data-pubkey]');
+    let removed = 0;
+    items.forEach(item => {
+        if (!shouldHideMutedContent(item.dataset.pubkey)) return;
+        item.remove();
+        removed++;
+    });
+    return removed;
+}
+
 // Hide all comments and chat messages from a muted user immediately
 function hideContentFromMutedUser(pubkey) {
     // Hide video comments from this user
     const comments = document.querySelectorAll(`.comment[data-pubkey="${pubkey}"]:not(.muted-comment-placeholder)`);
-    comments.forEach(comment => {
-        const depth = comment.dataset.depth || 0;
-        const commentId = comment.dataset.commentId;
-        const placeholderHTML = `
-            <div class="muted-placeholder-content muted-comment">
-                <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
-                <span>Comment from muted user hidden</span>
-                <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${commentId}', '${pubkey}')">
-                    Show
-                </button>
-            </div>
-        `;
-        comment.className = 'comment muted-comment-placeholder';
-        comment.dataset.commentId = commentId;
-        comment.dataset.pubkey = pubkey;
-        comment.dataset.depth = Math.min(depth, 3);
-        comment.innerHTML = placeholderHTML;
-    });
+    comments.forEach(comment => markCommentAsMuted(comment, pubkey));
 
     // Hide live chat messages from this user
     const chatMessages = document.querySelectorAll(`.chat-message[data-pubkey="${pubkey}"]:not(.muted-chat-message)`);
@@ -30073,22 +30172,30 @@ function unhideMutedComment(commentId, pubkey) {
 
     // Find the comment in currentCommentsState
     const comment = currentCommentsState.comments.find(c => c.id === commentId);
-    if (comment) {
-        // Get depth from placeholder
-        const depth = parseInt(placeholder.dataset.depth || '0', 10);
-        const commentWithDepth = { ...comment, depth, children: [] };
+    if (!comment) return;
 
-        // Create the comment element
-        const commentElement = createCommentElement(
-            commentWithDepth,
-            profileCache,
-            currentCommentsState.reactions,
-            currentCommentsState.zaps
-        );
-
-        // Replace placeholder with the actual comment
-        placeholder.replaceWith(commentElement);
+    // Replies stay attached to the placeholder, so carry them over
+    let childrenContainer = null;
+    for (const child of placeholder.children) {
+        if (child.classList && child.classList.contains('comment-children')) {
+            childrenContainer = child;
+            break;
+        }
     }
+
+    // The user asked to see it, so don't let a keyword filter swallow it too
+    sessionFilteredAllowed.add(commentId);
+
+    const depth = parseInt(placeholder.dataset.depth || '0', 10);
+    const commentElement = buildCommentElement(
+        { ...comment, depth, children: [] },
+        profileCache,
+        currentCommentsState.reactions,
+        currentCommentsState.zaps
+    );
+
+    if (childrenContainer) commentElement.appendChild(childrenContainer);
+    placeholder.replaceWith(commentElement);
 }
 
 // Mute a user (add to mute list)
@@ -30494,7 +30601,7 @@ function getMuteIconSVG(size = 16) {
 
 // Check if content from a pubkey should be completely hidden (muted and not temporarily shown)
 function shouldHideMutedContent(pubkey) {
-    if (!currentUser || !muteListLoaded) return false;
+    if (!currentUser) return false;
     return isUserMuted(pubkey) && !shouldShowMutedContent(pubkey);
 }
 
@@ -33217,29 +33324,25 @@ function renderComments(comments, profiles, reactions, container, zaps = new Map
     });
 }
 
-// Create individual comment element
+// Create individual comment element (hidden behind a placeholder when the
+// author is muted). The muted decision happens after the element is built so
+// replies from other people stay visible under the placeholder.
 function createCommentElement(comment, profiles, reactions, zaps = new Map()) {
-    // Check if comment is from a muted user
+    const element = buildCommentElement(comment, profiles, reactions, zaps);
     if (shouldHideMutedContent(comment.pubkey)) {
-        const placeholderDiv = document.createElement('div');
-        placeholderDiv.className = 'comment muted-comment-placeholder';
-        placeholderDiv.dataset.commentId = comment.id;
-        placeholderDiv.dataset.pubkey = comment.pubkey;
-        placeholderDiv.dataset.depth = Math.min(comment.depth, 3);
-        placeholderDiv.innerHTML = `
-            <div class="muted-placeholder-content muted-comment">
-                <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
-                <span>Comment from muted user hidden</span>
-                <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${comment.id}', '${comment.pubkey}')">
-                    Show
-                </button>
-            </div>
-        `;
-        return placeholderDiv;
+        // Filtered/reported placeholders carry data-event-id instead of
+        // data-comment-id, so set it before converting to a muted placeholder
+        element.dataset.commentId = comment.id;
+        markCommentAsMuted(element, comment.pubkey);
     }
+    return element;
+}
 
+// Build the comment element itself
+function buildCommentElement(comment, profiles, reactions, zaps = new Map()) {
     // Check if comment matches enabled filter packs
     const filterResult = shouldFilterComment(comment.content);
+
     if (filterResult.filtered && !sessionFilteredAllowed.has(comment.id)) {
         const packNames = filterResult.packs.map(p => FILTER_PACKS[p.packId]?.name || p.packName).join(', ');
         const packIcons = filterResult.packs.map(p => FILTER_PACKS[p.packId]?.icon || '🚫').join(' ');
@@ -39184,6 +39287,9 @@ async function loadLiveFeed() {
 }
 
 function createLiveStreamCard(event, liveData, profile, isEnded = false, reactions = null) {
+    // Live streams from muted accounts stay hidden everywhere this card is used
+    if (shouldHideMutedContent(event.pubkey)) return '';
+
     const displayName = profile?.name || profile?.display_name || `User ${event.pubkey.slice(0, 8)}`;
     const avatarUrl = profile?.picture || profile?.avatar || '';
     const nip05 = profile?.nip05 || '';
@@ -39279,6 +39385,9 @@ function createLiveStreamCard(event, liveData, profile, isEnded = false, reactio
 }
 
 function createScheduledStreamCard(event, liveData, profile) {
+    // Scheduled streams from muted accounts stay hidden like their live ones
+    if (shouldHideMutedContent(event.pubkey)) return '';
+
     const displayName = profile?.name || profile?.display_name || `User ${event.pubkey.slice(0, 8)}`;
     const avatarUrl = profile?.picture || profile?.avatar || '';
     const nip05 = profile?.nip05 || '';

@@ -172,6 +172,13 @@ const translations = {
         'settings.syncStatusSyncing': 'Syncing to your relays…',
         'settings.syncStatusUnsupported': 'Your signer does not support encryption, so settings stay on this device.',
         'settings.syncStatusError': 'Could not sync settings to Nostr.',
+        'mute.hiddenMany': 'Videos from muted accounts are hidden',
+        'mute.hiddenManyDesc': 'You muted these accounts, so their videos and live streams are left out of your feeds.',
+        'mute.hiddenSingleDesc': 'Their videos and live streams are hidden from your feeds.',
+        'mute.profileTitleSuffix': 'is muted',
+        'mute.profileDesc': 'Their videos and live streams are hidden from you.',
+        'mute.manage': 'Manage muted users',
+        'mute.unmute': 'Unmute',
         'settings.darkMode': 'Dark Mode',
         'settings.darkModeDesc': 'Switch between light and dark theme',
         'settings.contentWarnings': 'Content Warning Preferences',
@@ -29800,8 +29807,8 @@ function hideContentFromMutedUser(pubkey) {
 
 // ===== IMMEDIATE MUTE ENFORCEMENT =====
 // Muting should take effect on screen right away, not on the next reload.
-// These helpers strip already-rendered cards for muted accounts, collapse the
-// sections they leave empty and refresh feeds after an unmute.
+// These helpers strip already-rendered cards for muted accounts, explain the
+// gap in the grid and refresh feeds after an unmute.
 
 const MUTED_CARD_SELECTOR = '.video-card[data-pubkey], .sidebar-video-card[data-pubkey], .muted-content-placeholder[data-pubkey]';
 
@@ -29817,7 +29824,8 @@ function removeMutedVideoCardsFromDOM(pubkeys = null) {
     const cards = document.querySelectorAll(MUTED_CARD_SELECTOR);
     if (cards.length === 0) return 0;
 
-    const containers = new Set();
+    // container -> pubkeys whose cards were removed from it
+    const containers = new Map();
     let removed = 0;
 
     cards.forEach(card => {
@@ -29827,14 +29835,19 @@ function removeMutedVideoCardsFromDOM(pubkeys = null) {
         if (sessionUnhiddenMutedUsers.has(pubkey)) return;
 
         const container = card.closest('[id$="Grid"], .sidebar-recommendations-grid');
-        if (container) containers.add(container);
+        if (container) {
+            if (!containers.has(container)) containers.set(container, new Set());
+            containers.get(container).add(pubkey);
+        }
         card.remove();
         removed++;
     });
 
     if (removed === 0) return 0;
 
-    containers.forEach(collapseEmptyVideoContainer);
+    containers.forEach((containerPubkeys, container) => {
+        settleContainerAfterMute(container, Array.from(containerPubkeys));
+    });
 
     // Drop a queued autoplay card that belongs to a now-muted account
     if (typeof nextVideoData !== 'undefined' && nextVideoData && muted.has(nextVideoData.pubkey) &&
@@ -29846,8 +29859,8 @@ function removeMutedVideoCardsFromDOM(pubkeys = null) {
     return removed;
 }
 
-// Hide a section whose cards were all removed; keep Trending's own empty state
-function collapseEmptyVideoContainer(container) {
+// Keep a grid's layout sane and explain the gap when nothing is left
+function settleContainerAfterMute(container, removedPubkeys = []) {
     if (!container || !container.isConnected) return;
 
     const remaining = container.querySelectorAll('.video-card, .sidebar-video-card');
@@ -29858,22 +29871,99 @@ function collapseEmptyVideoContainer(container) {
         return;
     }
 
-    if (container.id === 'trendingGrid') {
-        container.innerHTML = `<p class="empty-state">${t('empty.noTrendingVideos')}</p>`;
-        const trendingViewMore = container.closest('.home-section')?.querySelector('.view-more-container');
-        if (trendingViewMore) trendingViewMore.style.display = 'none';
+    renderMutedNoticeInGrid(container, removedPubkeys);
+}
+
+// Replace an emptied grid with a "muted accounts are hidden" notice instead of
+// leaving a blank area (or hiding the section without explanation).
+function renderMutedNoticeInGrid(container, pubkeys = []) {
+    if (!container) return;
+
+    const single = pubkeys.length === 1 ? pubkeys[0] : null;
+    const isSidebar = container.classList.contains('sidebar-recommendations-grid');
+
+    container.innerHTML = mutedNoticeHTML({
+        pubkey: single,
+        compact: isSidebar,
+        title: single
+            ? `${mutedAccountLabel(single)} is muted`
+            : t('mute.hiddenMany'),
+        description: single ? t('mute.hiddenSingleDesc') : t('mute.hiddenManyDesc')
+    });
+
+    const section = container.closest('.home-section');
+    if (section) {
+        const viewMore = section.querySelector('.view-more-container');
+        if (viewMore) viewMore.style.display = 'none';
+        section.style.display = 'block';
+    }
+}
+
+// Shared markup for any "this account is muted" message
+function mutedNoticeHTML({ pubkey = null, title = '', description = '', compact = false } = {}) {
+    const actions = [
+        pubkey
+            ? `<button class="muted-notice-btn" onclick="unmuteFromMutedNotice('${pubkey}')">${t('mute.unmute')}</button>`
+            : '',
+        `<button class="muted-notice-btn muted-notice-manage" onclick="openMutedUsersSettings()">${t('mute.manage')}</button>`
+    ].filter(Boolean).join('');
+
+    return `
+        <div class="muted-notice${compact ? ' muted-notice-compact' : ''}" data-muted-notice>
+            <div class="muted-notice-icon">${getMuteIconSVG(compact ? 18 : 26)}</div>
+            <div class="muted-notice-text">
+                <strong>${escapeHtml(title)}</strong>
+                ${description ? `<span>${escapeHtml(description)}</span>` : ''}
+            </div>
+            <div class="muted-notice-actions">${actions}</div>
+        </div>
+    `;
+}
+
+// Notice shown on a muted account's profile page
+function mutedProfileNoticeHTML(pubkey, displayName) {
+    const name = displayName || mutedAccountLabel(pubkey);
+    return mutedNoticeHTML({
+        pubkey,
+        title: `${name} ${t('mute.profileTitleSuffix')}`,
+        description: t('mute.profileDesc')
+    });
+}
+
+function mutedAccountLabel(pubkey) {
+    if (!pubkey) return '';
+    const profile = profileCache.get(pubkey);
+    const name = profile?.name || profile?.display_name;
+    return name ? `@${name}` : `User ${pubkey.slice(0, 8)}`;
+}
+
+function openMutedUsersSettings() {
+    if (!currentUser) {
+        ensureLoggedIn();
         return;
     }
 
-    const section = container.closest('.home-section');
-    if (!section) return;
+    showSettingsModal();
 
-    const viewMore = section.querySelector('.view-more-container');
-    if (viewMore) viewMore.style.display = 'none';
+    setTimeout(() => {
+        const list = document.getElementById('settingsMutedUsersList');
+        if (list) list.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 300);
+}
 
-    if (!section.querySelector('.video-card, .sidebar-video-card')) {
-        section.style.display = 'none';
+async function unmuteFromMutedNotice(pubkey) {
+    if (!pubkey) return;
+    const ok = await unmuteUser(pubkey);
+    if (!ok) {
+        showToast('Could not unmute this account. Try again.', 'error');
+        return;
     }
+    showToast('User unmuted', 'success');
+
+    // Remove stale notices for this account, then let the view re-render
+    document.querySelectorAll('[data-muted-notice]').forEach(notice => {
+        if (notice.innerHTML.includes(pubkey)) notice.remove();
+    });
 }
 
 // Called once the mute list arrives (it can land after the feeds rendered)
@@ -29897,7 +29987,6 @@ function refreshFeedsAfterMuteChange() {
             console.warn('Failed to refresh feeds after unmute:', error));
     }, 100);
 }
-
 // Unhide a specific muted comment inline (without reloading all comments)
 function unhideMutedComment(commentId, pubkey) {
     sessionUnhiddenMutedUsers.add(pubkey);
@@ -30675,6 +30764,17 @@ async function loadProfile(pubkey) {
         const videoGrid = document.getElementById('profileVideoGrid');
         const shortsGrid = document.getElementById('profileShortsGrid');
         const shortsSection = document.getElementById('profileShortsSection');
+        const liveSectionEl = document.getElementById('profileLiveSection');
+
+        // A muted account's profile explains itself instead of showing a blank grid
+        const isMutedProfile = !isOwnProfile && shouldHideMutedContent(pubkey);
+        if (isMutedProfile) {
+            if (videoGrid) videoGrid.innerHTML = mutedProfileNoticeHTML(pubkey, displayName);
+            if (shortsSection) shortsSection.style.display = 'none';
+            if (liveSectionEl) liveSectionEl.style.display = 'none';
+            return;
+        }
+
         const videoEvents = [];
         const shortEvents = [];
         const reactionQueue = new Set();

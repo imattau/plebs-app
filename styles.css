@@ -4194,6 +4194,7 @@ nostr-zap {
     .wizard-actions .btn-secondary,
     .wizard-actions .upload-btn,
     .settings-sync-btn,
+    .muted-notice-btn,
     .import-advanced summary {
         min-height: 44px;
         display: flex;
@@ -5901,6 +5902,98 @@ a.logo:focus-visible {
 
 .video-card:focus-visible {
     outline-offset: 4px;
+}
+
+/* Muted account notice (replaces an emptied grid) */
+.muted-notice {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    flex-wrap: wrap;
+    padding: 1.25rem 1.5rem;
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+    background: rgba(127, 127, 127, 0.04);
+    color: var(--text-secondary);
+}
+
+.muted-notice-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+}
+
+.muted-notice-text {
+    flex: 1;
+    min-width: 12rem;
+    line-height: 1.45;
+}
+
+.muted-notice-text strong {
+    display: block;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+}
+
+.muted-notice-text span {
+    font-size: 0.85rem;
+}
+
+.muted-notice-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.muted-notice-btn {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.4rem 0.9rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+}
+
+.muted-notice-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.muted-notice-compact {
+    padding: 0.75rem;
+    gap: 0.6rem;
+}
+
+.muted-notice-compact .muted-notice-icon {
+    width: 30px;
+    height: 30px;
+}
+
+.muted-notice-compact .muted-notice-btn {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.72rem;
+}
+
+@media (max-width: 480px) {
+    .muted-notice {
+        flex-direction: column;
+        text-align: center;
+        align-items: center;
+    }
+
+    .muted-notice-actions {
+        justify-content: center;
+        width: 100%;
+    }
 }
 
 /* Empty states (no videos, no results, ...) */

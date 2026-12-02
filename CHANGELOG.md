@@ -1,3 +1,10 @@
+## v2.7.42 - 2026-12-02
+
+Polish: an emptied grid now explains itself — "Videos from muted accounts are hidden" with Unmute (single account) and Manage muted users, instead of a blank area
+Polish: a muted account's profile shows "<name> is muted — their videos and live streams are hidden" instead of an empty grid, and its Shorts/Live sections stay closed
+Polish: muted notices replace Trending's generic empty state when the cards were removed by muting
+Polish: section headings stay visible with the notice, so the reason for missing rows is obvious
+
 ## v2.7.41 - 2026-12-02
 
 Fix: muting an account now removes their videos, shorts and live streams from every feed on screen immediately — no reload, no "hidden content" placeholder

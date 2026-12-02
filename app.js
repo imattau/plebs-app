@@ -37,6 +37,7 @@ const translations = {
         'nav.myVideos': 'My Videos',
         'nav.liked': 'Liked',
         'nav.history': 'History',
+        'nav.shorts': 'Shorts',
         'nav.topics': 'TOPICS',
         'nav.live': 'Live',
         'nav.bitcoin': 'Bitcoin',
@@ -1201,7 +1202,7 @@ const translations = {
     },
     es: {
         // Navigation & Header
-        'nav.home': 'Inicio', 'nav.following': 'Siguiendo', 'nav.myVideos': 'Mis Videos', 'nav.liked': 'Me Gusta', 'nav.history': 'Historial', 'nav.topics': 'TEMAS', 'nav.live': 'En Vivo', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnología', 'nav.gaming': 'Juegos', 'nav.tutorials': 'Tutoriales', 'nav.podcasts': 'Podcasts', 'nav.music': 'Música', 'nav.nsfw': 'NSFW', 'nav.about': 'Acerca de', 'nav.contact': 'Contacto', 'nav.terms': 'Términos', 'nav.privacy': 'Privacidad', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Listas', 'nav.downloads': 'Descargas', 'nav.subscriptions': 'Suscripciones', 'nav.trending': 'Tendencias', 'nav.explore': 'Explorar', 'nav.categories': 'Categorías', 'nav.liveStreams': 'Transmisiones en Vivo', 'nav.github': 'GitHub',
+        'nav.home': 'Inicio', 'nav.following': 'Siguiendo', 'nav.myVideos': 'Mis Videos', 'nav.liked': 'Me Gusta', 'nav.history': 'Historial', 'nav.shorts': 'Shorts', 'nav.topics': 'TEMAS', 'nav.live': 'En Vivo', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnología', 'nav.gaming': 'Juegos', 'nav.tutorials': 'Tutoriales', 'nav.podcasts': 'Podcasts', 'nav.music': 'Música', 'nav.nsfw': 'NSFW', 'nav.about': 'Acerca de', 'nav.contact': 'Contacto', 'nav.terms': 'Términos', 'nav.privacy': 'Privacidad', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Listas', 'nav.downloads': 'Descargas', 'nav.subscriptions': 'Suscripciones', 'nav.trending': 'Tendencias', 'nav.explore': 'Explorar', 'nav.categories': 'Categorías', 'nav.liveStreams': 'Transmisiones en Vivo', 'nav.github': 'GitHub',
         'header.search': 'Buscar videos...', 'header.notifications': 'Notificaciones', 'header.settings': 'Configuración', 'header.create': 'Crear', 'header.admin': 'Admin', 'header.viewProfile': 'Ver Perfil', 'header.logout': 'Cerrar Sesión',
         // Login Modal
         'login.title': 'Iniciar Sesión con Nostr', 'login.extension': 'Iniciar con Extensión', 'login.extensionDesc': 'Usa Alby, nos2x u otras extensiones Nostr', 'login.connect': 'Nostr Connect', 'login.connectDesc': 'Conectar con firmantes remotos como Amber, nsec.app', 'login.privateKey': 'Clave Privada', 'login.privateKeyDesc': 'Ingresa tu nsec o clave hex (solo local)', 'login.newToNostr': '¿Nuevo en Nostr?', 'login.createAccount': 'Crear Cuenta', 'login.createAccountDesc': 'Comienza con una nueva identidad Nostr para usar en Plebs',
@@ -1665,7 +1666,7 @@ const translations = {
     },
     fr: {
         // Navigation & Header
-        'nav.home': 'Accueil', 'nav.following': 'Abonnements', 'nav.myVideos': 'Mes Vidéos', 'nav.liked': 'Aimés', 'nav.history': 'Historique', 'nav.topics': 'SUJETS', 'nav.live': 'En Direct', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Technologie', 'nav.gaming': 'Jeux', 'nav.tutorials': 'Tutoriels', 'nav.podcasts': 'Podcasts', 'nav.music': 'Musique', 'nav.nsfw': 'NSFW', 'nav.about': 'À Propos', 'nav.contact': 'Contact', 'nav.terms': 'Conditions', 'nav.privacy': 'Confidentialité', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Téléchargements', 'nav.subscriptions': 'Abonnements', 'nav.trending': 'Tendances', 'nav.explore': 'Explorer', 'nav.categories': 'Catégories', 'nav.liveStreams': 'Diffusions en Direct', 'nav.github': 'GitHub',
+        'nav.home': 'Accueil', 'nav.following': 'Abonnements', 'nav.myVideos': 'Mes Vidéos', 'nav.liked': 'Aimés', 'nav.history': 'Historique', 'nav.shorts': 'Shorts', 'nav.topics': 'SUJETS', 'nav.live': 'En Direct', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Technologie', 'nav.gaming': 'Jeux', 'nav.tutorials': 'Tutoriels', 'nav.podcasts': 'Podcasts', 'nav.music': 'Musique', 'nav.nsfw': 'NSFW', 'nav.about': 'À Propos', 'nav.contact': 'Contact', 'nav.terms': 'Conditions', 'nav.privacy': 'Confidentialité', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Téléchargements', 'nav.subscriptions': 'Abonnements', 'nav.trending': 'Tendances', 'nav.explore': 'Explorer', 'nav.categories': 'Catégories', 'nav.liveStreams': 'Diffusions en Direct', 'nav.github': 'GitHub',
         'header.search': 'Rechercher des vidéos...', 'header.notifications': 'Notifications', 'header.settings': 'Paramètres', 'header.create': 'Créer', 'header.admin': 'Admin', 'header.viewProfile': 'Voir le Profil', 'header.logout': 'Déconnexion',
         // Login Modal
         'login.title': 'Connexion avec Nostr', 'login.extension': 'Connexion avec Extension', 'login.extensionDesc': 'Utilisez Alby, nos2x ou d\'autres extensions Nostr', 'login.connect': 'Nostr Connect', 'login.connectDesc': 'Connectez-vous avec des signataires distants comme Amber, nsec.app', 'login.privateKey': 'Clé Privée', 'login.privateKeyDesc': 'Entrez votre nsec ou clé hex (local uniquement)', 'login.newToNostr': 'Nouveau sur Nostr?', 'login.createAccount': 'Créer un Compte', 'login.createAccountDesc': 'Commencez avec une nouvelle identité Nostr pour utiliser sur Plebs',
@@ -2135,7 +2136,7 @@ const translations = {
     },
     de: {
         // Navigation & Header
-        'nav.home': 'Startseite', 'nav.following': 'Abonniert', 'nav.myVideos': 'Meine Videos', 'nav.liked': 'Gefällt mir', 'nav.history': 'Verlauf', 'nav.topics': 'THEMEN', 'nav.live': 'Live', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Technologie', 'nav.gaming': 'Gaming', 'nav.tutorials': 'Tutorials', 'nav.podcasts': 'Podcasts', 'nav.music': 'Musik', 'nav.nsfw': 'NSFW', 'nav.about': 'Über', 'nav.contact': 'Kontakt', 'nav.terms': 'AGB', 'nav.privacy': 'Datenschutz', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Downloads', 'nav.subscriptions': 'Abonnements', 'nav.trending': 'Trends', 'nav.explore': 'Entdecken', 'nav.categories': 'Kategorien', 'nav.liveStreams': 'Live-Streams', 'nav.github': 'GitHub',
+        'nav.home': 'Startseite', 'nav.following': 'Abonniert', 'nav.myVideos': 'Meine Videos', 'nav.liked': 'Gefällt mir', 'nav.history': 'Verlauf', 'nav.shorts': 'Shorts', 'nav.topics': 'THEMEN', 'nav.live': 'Live', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Technologie', 'nav.gaming': 'Gaming', 'nav.tutorials': 'Tutorials', 'nav.podcasts': 'Podcasts', 'nav.music': 'Musik', 'nav.nsfw': 'NSFW', 'nav.about': 'Über', 'nav.contact': 'Kontakt', 'nav.terms': 'AGB', 'nav.privacy': 'Datenschutz', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Downloads', 'nav.subscriptions': 'Abonnements', 'nav.trending': 'Trends', 'nav.explore': 'Entdecken', 'nav.categories': 'Kategorien', 'nav.liveStreams': 'Live-Streams', 'nav.github': 'GitHub',
         'header.search': 'Videos suchen...', 'header.notifications': 'Benachrichtigungen', 'header.settings': 'Einstellungen', 'header.create': 'Erstellen', 'header.admin': 'Admin', 'header.viewProfile': 'Profil anzeigen', 'header.logout': 'Abmelden',
         // Login Modal
         'login.title': 'Mit Nostr anmelden', 'login.extension': 'Mit Erweiterung anmelden', 'login.extensionDesc': 'Verwenden Sie Alby, nos2x oder andere Nostr-Erweiterungen', 'login.connect': 'Nostr Connect', 'login.connectDesc': 'Mit Remote-Signern wie Amber, nsec.app verbinden', 'login.privateKey': 'Privater Schlüssel', 'login.privateKeyDesc': 'Geben Sie Ihren nsec oder hex-Schlüssel ein (nur lokal)', 'login.newToNostr': 'Neu bei Nostr?', 'login.createAccount': 'Konto erstellen', 'login.createAccountDesc': 'Starten Sie mit einer neuen Nostr-Identität für Plebs',
@@ -2606,7 +2607,7 @@ const translations = {
     },
     pt: {
         // Navigation & Header
-        'nav.home': 'Início', 'nav.following': 'Seguindo', 'nav.myVideos': 'Meus Vídeos', 'nav.liked': 'Curtidos', 'nav.history': 'Histórico', 'nav.topics': 'TÓPICOS', 'nav.live': 'Ao Vivo', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnologia', 'nav.gaming': 'Jogos', 'nav.tutorials': 'Tutoriais', 'nav.podcasts': 'Podcasts', 'nav.music': 'Música', 'nav.nsfw': 'NSFW', 'nav.about': 'Sobre', 'nav.contact': 'Contato', 'nav.terms': 'Termos', 'nav.privacy': 'Privacidade', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Downloads', 'nav.subscriptions': 'Inscrições', 'nav.trending': 'Em Alta', 'nav.explore': 'Explorar', 'nav.categories': 'Categorias', 'nav.liveStreams': 'Transmissões ao Vivo', 'nav.github': 'GitHub',
+        'nav.home': 'Início', 'nav.following': 'Seguindo', 'nav.myVideos': 'Meus Vídeos', 'nav.liked': 'Curtidos', 'nav.history': 'Histórico', 'nav.shorts': 'Shorts', 'nav.topics': 'TÓPICOS', 'nav.live': 'Ao Vivo', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnologia', 'nav.gaming': 'Jogos', 'nav.tutorials': 'Tutoriais', 'nav.podcasts': 'Podcasts', 'nav.music': 'Música', 'nav.nsfw': 'NSFW', 'nav.about': 'Sobre', 'nav.contact': 'Contato', 'nav.terms': 'Termos', 'nav.privacy': 'Privacidade', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.playlists': 'Playlists', 'nav.downloads': 'Downloads', 'nav.subscriptions': 'Inscrições', 'nav.trending': 'Em Alta', 'nav.explore': 'Explorar', 'nav.categories': 'Categorias', 'nav.liveStreams': 'Transmissões ao Vivo', 'nav.github': 'GitHub',
         'header.search': 'Pesquisar vídeos...', 'header.notifications': 'Notificações', 'header.settings': 'Configurações', 'header.create': 'Criar', 'header.admin': 'Admin', 'header.viewProfile': 'Ver Perfil', 'header.logout': 'Sair',
         // Login Modal
         'login.title': 'Entrar com Nostr', 'login.extension': 'Entrar com Extensão', 'login.extensionDesc': 'Use Alby, nos2x ou outras extensões Nostr', 'login.connect': 'Nostr Connect', 'login.connectDesc': 'Conecte com assinantes remotos como Amber, nsec.app', 'login.privateKey': 'Chave Privada', 'login.privateKeyDesc': 'Digite sua nsec ou chave hex (somente local)', 'login.newToNostr': 'Novo no Nostr?', 'login.createAccount': 'Criar Conta', 'login.createAccountDesc': 'Comece com uma nova identidade Nostr para usar no Plebs',
@@ -3107,7 +3108,7 @@ const translations = {
     },
     ru: {
         // Navigation & Header
-        'nav.home': 'Главная', 'nav.following': 'Подписки', 'nav.myVideos': 'Мои Видео', 'nav.liked': 'Понравившиеся', 'nav.history': 'История', 'nav.topics': 'ТЕМЫ', 'nav.live': 'Прямой эфир', 'nav.bitcoin': 'Биткоин', 'nav.nostr': 'Nostr', 'nav.technology': 'Технологии', 'nav.gaming': 'Игры', 'nav.tutorials': 'Уроки', 'nav.podcasts': 'Подкасты', 'nav.music': 'Музыка', 'nav.nsfw': 'NSFW', 'nav.about': 'О нас', 'nav.contact': 'Контакты', 'nav.terms': 'Условия', 'nav.privacy': 'Конфиденциальность', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'Трансляции', 'nav.github': 'GitHub',
+        'nav.home': 'Главная', 'nav.following': 'Подписки', 'nav.myVideos': 'Мои Видео', 'nav.liked': 'Понравившиеся', 'nav.history': 'История', 'nav.shorts': 'Shorts', 'nav.topics': 'ТЕМЫ', 'nav.live': 'Прямой эфир', 'nav.bitcoin': 'Биткоин', 'nav.nostr': 'Nostr', 'nav.technology': 'Технологии', 'nav.gaming': 'Игры', 'nav.tutorials': 'Уроки', 'nav.podcasts': 'Подкасты', 'nav.music': 'Музыка', 'nav.nsfw': 'NSFW', 'nav.about': 'О нас', 'nav.contact': 'Контакты', 'nav.terms': 'Условия', 'nav.privacy': 'Конфиденциальность', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'Трансляции', 'nav.github': 'GitHub',
         'header.search': 'Поиск видео...', 'header.notifications': 'Уведомления', 'header.settings': 'Настройки', 'header.create': 'Создать', 'header.viewProfile': 'Мой профиль', 'header.logout': 'Выйти',
         // Login Modal
         'login.title': 'Вход через Nostr', 'login.extensionButton': 'Войти через расширение Nostr', 'login.extensionDesc': 'Использовать расширение-подписчик (Alby, nos2x и др.)', 'login.orDivider': 'ИЛИ', 'login.nsecLabel': 'Войти с приватным ключом (nsec)', 'login.nsecPlaceholder': 'Введите nsec...', 'login.nsecButton': 'Войти с nsec', 'login.nsecWarning': 'Внимание: Ввод nsec напрямую менее безопасен, чем использование расширения. Рассмотрите NIP-07 расширение для лучшей защиты.', 'login.newToNostr': 'Новичок в Nostr?', 'login.createAccount': 'Создать аккаунт', 'login.learnMore': 'Узнать больше о Nostr',
@@ -3609,7 +3610,7 @@ const translations = {
     },
     zh: {
         // Navigation & Header
-        'nav.home': '首页', 'nav.following': '关注', 'nav.myVideos': '我的视频', 'nav.liked': '已赞', 'nav.history': '历史记录', 'nav.topics': '话题', 'nav.live': '直播', 'nav.bitcoin': '比特币', 'nav.nostr': 'Nostr', 'nav.technology': '科技', 'nav.gaming': '游戏', 'nav.tutorials': '教程', 'nav.podcasts': '播客', 'nav.music': '音乐', 'nav.nsfw': 'NSFW', 'nav.about': '关于', 'nav.contact': '联系', 'nav.terms': '条款', 'nav.privacy': '隐私', 'nav.faq': '常见问题', 'nav.dmca': 'DMCA', 'nav.liveStreams': '直播', 'nav.github': 'GitHub',
+        'nav.home': '首页', 'nav.following': '关注', 'nav.myVideos': '我的视频', 'nav.liked': '已赞', 'nav.history': '历史记录', 'nav.shorts': '短视频', 'nav.topics': '话题', 'nav.live': '直播', 'nav.bitcoin': '比特币', 'nav.nostr': 'Nostr', 'nav.technology': '科技', 'nav.gaming': '游戏', 'nav.tutorials': '教程', 'nav.podcasts': '播客', 'nav.music': '音乐', 'nav.nsfw': 'NSFW', 'nav.about': '关于', 'nav.contact': '联系', 'nav.terms': '条款', 'nav.privacy': '隐私', 'nav.faq': '常见问题', 'nav.dmca': 'DMCA', 'nav.liveStreams': '直播', 'nav.github': 'GitHub',
         'header.search': '搜索视频...', 'header.notifications': '通知', 'header.settings': '设置', 'header.create': '创建', 'header.viewProfile': '查看主页', 'header.logout': '登出',
         // Login Modal
         'login.title': '使用 Nostr 登录', 'login.extensionButton': '使用 Nostr 扩展登录', 'login.extensionDesc': '使用签名扩展 (Alby, nos2x 等)', 'login.orDivider': '或', 'login.nsecLabel': '使用私钥登录 (nsec)', 'login.nsecPlaceholder': '输入您的 nsec...', 'login.nsecButton': '使用 nsec 登录', 'login.nsecWarning': '警告：直接输入 nsec 不如使用扩展安全。请考虑使用 NIP-07 扩展以获得更好的安全性。', 'login.newToNostr': 'Nostr 新手？', 'login.createAccount': '创建账户', 'login.learnMore': '了解更多关于 Nostr',
@@ -3997,7 +3998,7 @@ const translations = {
     },
     ja: {
         // Navigation & Header
-        'nav.home': 'ホーム', 'nav.following': 'フォロー中', 'nav.myVideos': 'マイ動画', 'nav.liked': 'いいね', 'nav.history': '履歴', 'nav.topics': 'トピック', 'nav.live': 'ライブ', 'nav.bitcoin': 'ビットコイン', 'nav.nostr': 'Nostr', 'nav.technology': 'テクノロジー', 'nav.gaming': 'ゲーム', 'nav.tutorials': 'チュートリアル', 'nav.podcasts': 'ポッドキャスト', 'nav.music': '音楽', 'nav.nsfw': 'NSFW', 'nav.about': '概要', 'nav.contact': 'お問い合わせ', 'nav.terms': '利用規約', 'nav.privacy': 'プライバシー', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'ライブ配信', 'nav.github': 'GitHub',
+        'nav.home': 'ホーム', 'nav.following': 'フォロー中', 'nav.myVideos': 'マイ動画', 'nav.liked': 'いいね', 'nav.history': '履歴', 'nav.shorts': 'ショート', 'nav.topics': 'トピック', 'nav.live': 'ライブ', 'nav.bitcoin': 'ビットコイン', 'nav.nostr': 'Nostr', 'nav.technology': 'テクノロジー', 'nav.gaming': 'ゲーム', 'nav.tutorials': 'チュートリアル', 'nav.podcasts': 'ポッドキャスト', 'nav.music': '音楽', 'nav.nsfw': 'NSFW', 'nav.about': '概要', 'nav.contact': 'お問い合わせ', 'nav.terms': '利用規約', 'nav.privacy': 'プライバシー', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'ライブ配信', 'nav.github': 'GitHub',
         'header.search': '動画を検索...', 'header.notifications': '通知', 'header.settings': '設定', 'header.create': '作成', 'header.viewProfile': 'プロフィール', 'header.logout': 'ログアウト',
         // Login Modal
         'login.title': 'Nostrでログイン', 'login.extensionButton': 'Nostr拡張機能でログイン', 'login.extensionDesc': '署名拡張機能を使用 (Alby, nos2x など)', 'login.orDivider': 'または', 'login.nsecLabel': '秘密鍵でログイン (nsec)', 'login.nsecPlaceholder': 'nsecを入力...', 'login.nsecButton': 'nsecでログイン', 'login.nsecWarning': '警告：nsecの直接入力は拡張機能を使用するより安全性が低くなります。より良いセキュリティのためにNIP-07拡張機能をご検討ください。', 'login.newToNostr': 'Nostrが初めてですか？', 'login.createAccount': 'アカウント作成', 'login.learnMore': 'Nostrについて詳しく',
@@ -4386,7 +4387,7 @@ const translations = {
     },
     ko: {
         // Navigation & Header
-        'nav.home': '홈', 'nav.following': '팔로잉', 'nav.myVideos': '내 동영상', 'nav.liked': '좋아요', 'nav.history': '기록', 'nav.topics': '주제', 'nav.live': '라이브', 'nav.bitcoin': '비트코인', 'nav.nostr': 'Nostr', 'nav.technology': '기술', 'nav.gaming': '게임', 'nav.tutorials': '튜토리얼', 'nav.podcasts': '팟캐스트', 'nav.music': '음악', 'nav.nsfw': 'NSFW', 'nav.about': '소개', 'nav.contact': '문의', 'nav.terms': '약관', 'nav.privacy': '개인정보', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': '라이브 스트림', 'nav.github': 'GitHub',
+        'nav.home': '홈', 'nav.following': '팔로잉', 'nav.myVideos': '내 동영상', 'nav.liked': '좋아요', 'nav.history': '기록', 'nav.shorts': '쇼츠', 'nav.topics': '주제', 'nav.live': '라이브', 'nav.bitcoin': '비트코인', 'nav.nostr': 'Nostr', 'nav.technology': '기술', 'nav.gaming': '게임', 'nav.tutorials': '튜토리얼', 'nav.podcasts': '팟캐스트', 'nav.music': '음악', 'nav.nsfw': 'NSFW', 'nav.about': '소개', 'nav.contact': '문의', 'nav.terms': '약관', 'nav.privacy': '개인정보', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': '라이브 스트림', 'nav.github': 'GitHub',
         'header.search': '동영상 검색...', 'header.notifications': '알림', 'header.settings': '설정', 'header.create': '만들기', 'header.viewProfile': '프로필 보기', 'header.logout': '로그아웃',
         // Login Modal
         'login.title': 'Nostr로 로그인', 'login.extensionButton': 'Nostr 확장 프로그램으로 로그인', 'login.extensionDesc': '서명 확장 프로그램 사용 (Alby, nos2x 등)', 'login.orDivider': '또는', 'login.nsecLabel': '개인 키로 로그인 (nsec)', 'login.nsecPlaceholder': 'nsec 입력...', 'login.nsecButton': 'nsec로 로그인', 'login.nsecWarning': '경고: nsec 직접 입력은 확장 프로그램 사용보다 보안이 낮습니다. 더 나은 보안을 위해 NIP-07 확장 프로그램을 고려하세요.', 'login.newToNostr': 'Nostr이 처음이신가요?', 'login.createAccount': '계정 만들기', 'login.learnMore': 'Nostr에 대해 자세히 알아보기',
@@ -4775,7 +4776,7 @@ const translations = {
     },
     ar: {
         // Navigation & Header
-        'nav.home': 'الرئيسية', 'nav.following': 'المتابَعون', 'nav.myVideos': 'مقاطعي', 'nav.liked': 'الإعجابات', 'nav.history': 'السجل', 'nav.topics': 'المواضيع', 'nav.live': 'مباشر', 'nav.bitcoin': 'بتكوين', 'nav.nostr': 'Nostr', 'nav.technology': 'تقنية', 'nav.gaming': 'ألعاب', 'nav.tutorials': 'دروس', 'nav.podcasts': 'بودكاست', 'nav.music': 'موسيقى', 'nav.nsfw': 'NSFW', 'nav.about': 'حول', 'nav.contact': 'اتصل', 'nav.terms': 'الشروط', 'nav.privacy': 'الخصوصية', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'البث المباشر', 'nav.github': 'GitHub',
+        'nav.home': 'الرئيسية', 'nav.following': 'المتابَعون', 'nav.myVideos': 'مقاطعي', 'nav.liked': 'الإعجابات', 'nav.history': 'السجل', 'nav.shorts': 'شورتس', 'nav.topics': 'المواضيع', 'nav.live': 'مباشر', 'nav.bitcoin': 'بتكوين', 'nav.nostr': 'Nostr', 'nav.technology': 'تقنية', 'nav.gaming': 'ألعاب', 'nav.tutorials': 'دروس', 'nav.podcasts': 'بودكاست', 'nav.music': 'موسيقى', 'nav.nsfw': 'NSFW', 'nav.about': 'حول', 'nav.contact': 'اتصل', 'nav.terms': 'الشروط', 'nav.privacy': 'الخصوصية', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'البث المباشر', 'nav.github': 'GitHub',
         'header.search': 'بحث عن مقاطع...', 'header.notifications': 'الإشعارات', 'header.settings': 'الإعدادات', 'header.create': 'إنشاء', 'header.viewProfile': 'عرض الملف', 'header.logout': 'تسجيل خروج',
         // Login Modal
         'login.title': 'تسجيل الدخول عبر Nostr', 'login.extensionButton': 'تسجيل الدخول بإضافة Nostr', 'login.extensionDesc': 'استخدم إضافة التوقيع (Alby, nos2x, إلخ)', 'login.orDivider': 'أو', 'login.nsecLabel': 'تسجيل الدخول بالمفتاح الخاص (nsec)', 'login.nsecPlaceholder': 'أدخل nsec...', 'login.nsecButton': 'تسجيل الدخول بـ nsec', 'login.nsecWarning': 'تحذير: إدخال nsec مباشرة أقل أماناً من استخدام الإضافة. يرجى استخدام إضافة NIP-07 للحصول على أمان أفضل.', 'login.newToNostr': 'جديد على Nostr؟', 'login.createAccount': 'إنشاء حساب', 'login.learnMore': 'تعرف على المزيد عن Nostr',
@@ -5212,7 +5213,7 @@ const translations = {
     },
     hi: {
         // Navigation & Header
-        'nav.home': 'होम', 'nav.following': 'फॉलोइंग', 'nav.myVideos': 'मेरे वीडियो', 'nav.liked': 'पसंद किए', 'nav.history': 'इतिहास', 'nav.topics': 'विषय', 'nav.live': 'लाइव', 'nav.bitcoin': 'बिटकॉइन', 'nav.nostr': 'Nostr', 'nav.technology': 'तकनीक', 'nav.gaming': 'गेमिंग', 'nav.tutorials': 'ट्यूटोरियल', 'nav.podcasts': 'पॉडकास्ट', 'nav.music': 'संगीत', 'nav.nsfw': 'NSFW', 'nav.about': 'के बारे में', 'nav.contact': 'संपर्क', 'nav.terms': 'शर्तें', 'nav.privacy': 'गोपनीयता', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'लाइव स्ट्रीम', 'nav.github': 'GitHub',
+        'nav.home': 'होम', 'nav.following': 'फॉलोइंग', 'nav.myVideos': 'मेरे वीडियो', 'nav.liked': 'पसंद किए', 'nav.history': 'इतिहास', 'nav.shorts': 'शॉर्ट्स', 'nav.topics': 'विषय', 'nav.live': 'लाइव', 'nav.bitcoin': 'बिटकॉइन', 'nav.nostr': 'Nostr', 'nav.technology': 'तकनीक', 'nav.gaming': 'गेमिंग', 'nav.tutorials': 'ट्यूटोरियल', 'nav.podcasts': 'पॉडकास्ट', 'nav.music': 'संगीत', 'nav.nsfw': 'NSFW', 'nav.about': 'के बारे में', 'nav.contact': 'संपर्क', 'nav.terms': 'शर्तें', 'nav.privacy': 'गोपनीयता', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'लाइव स्ट्रीम', 'nav.github': 'GitHub',
         'header.search': 'वीडियो खोजें...', 'header.notifications': 'सूचनाएं', 'header.settings': 'सेटिंग्स', 'header.create': 'बनाएं', 'header.viewProfile': 'प्रोफ़ाइल देखें', 'header.logout': 'लॉग आउट',
         // Login Modal
         'login.title': 'Nostr से लॉग इन करें', 'login.extensionButton': 'Nostr एक्सटेंशन से लॉग इन करें', 'login.extensionDesc': 'साइनिंग एक्सटेंशन का उपयोग करें (Alby, nos2x, आदि)', 'login.orDivider': 'या', 'login.nsecLabel': 'प्राइवेट की से लॉग इन करें (nsec)', 'login.nsecPlaceholder': 'nsec दर्ज करें...', 'login.nsecButton': 'nsec से लॉग इन करें', 'login.nsecWarning': 'चेतावनी: nsec सीधे दर्ज करना एक्सटेंशन की तुलना में कम सुरक्षित है। बेहतर सुरक्षा के लिए NIP-07 एक्सटेंशन का उपयोग करें।', 'login.newToNostr': 'Nostr पर नए हैं?', 'login.createAccount': 'खाता बनाएं', 'login.learnMore': 'Nostr के बारे में और जानें',
@@ -5649,7 +5650,7 @@ const translations = {
     },
     it: {
         // Navigation & Header
-        'nav.home': 'Home', 'nav.following': 'Seguiti', 'nav.myVideos': 'I Miei Video', 'nav.liked': 'Piaciuti', 'nav.history': 'Cronologia', 'nav.topics': 'ARGOMENTI', 'nav.live': 'In Diretta', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnologia', 'nav.gaming': 'Gaming', 'nav.tutorials': 'Tutorial', 'nav.podcasts': 'Podcast', 'nav.music': 'Musica', 'nav.nsfw': 'NSFW', 'nav.about': 'Info', 'nav.contact': 'Contatti', 'nav.terms': 'Termini', 'nav.privacy': 'Privacy', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'Live Stream', 'nav.github': 'GitHub',
+        'nav.home': 'Home', 'nav.following': 'Seguiti', 'nav.myVideos': 'I Miei Video', 'nav.liked': 'Piaciuti', 'nav.history': 'Cronologia', 'nav.shorts': 'Shorts', 'nav.topics': 'ARGOMENTI', 'nav.live': 'In Diretta', 'nav.bitcoin': 'Bitcoin', 'nav.nostr': 'Nostr', 'nav.technology': 'Tecnologia', 'nav.gaming': 'Gaming', 'nav.tutorials': 'Tutorial', 'nav.podcasts': 'Podcast', 'nav.music': 'Musica', 'nav.nsfw': 'NSFW', 'nav.about': 'Info', 'nav.contact': 'Contatti', 'nav.terms': 'Termini', 'nav.privacy': 'Privacy', 'nav.faq': 'FAQ', 'nav.dmca': 'DMCA', 'nav.liveStreams': 'Live Stream', 'nav.github': 'GitHub',
         'header.search': 'Cerca video...', 'header.notifications': 'Notifiche', 'header.settings': 'Impostazioni', 'header.create': 'Crea', 'header.viewProfile': 'Vedi Profilo', 'header.logout': 'Esci',
         // Login Modal
         'login.title': 'Accedi con Nostr', 'login.extensionButton': 'Accedi con Estensione Nostr', 'login.extensionDesc': 'Usa estensione di firma (Alby, nos2x, ecc.)', 'login.orDivider': 'OPPURE', 'login.nsecLabel': 'Accedi con Chiave Privata (nsec)', 'login.nsecPlaceholder': 'Inserisci il tuo nsec...', 'login.nsecButton': 'Accedi con nsec', 'login.nsecWarning': 'Attenzione: Inserire nsec direttamente è meno sicuro rispetto all\'uso di un\'estensione. Considera un\'estensione NIP-07 per maggiore sicurezza.', 'login.newToNostr': 'Nuovo su Nostr?', 'login.createAccount': 'Crea Account', 'login.learnMore': 'Scopri di più su Nostr',
@@ -24788,6 +24789,7 @@ async function loadShortsSection() {
             if (videos.length === 0) {
                 // No shorts found, hide section
                 shortsSection.style.display = 'none';
+                pendingHomeShortsScroll = false;
                 resolve();
                 return;
             }
@@ -24812,6 +24814,7 @@ async function loadShortsSection() {
             }
 
             observeLazyCards();
+            scrollToPendingHomeShorts();
             resolve();
         });
     });
@@ -40195,6 +40198,32 @@ function leaveShortsImmersive() {
     navigateTo('/');
 }
 
+// On desktop the immersive feed is replaced by the grid, so flag the home
+// Shorts row to be scrolled into view once it has rendered.
+let pendingHomeShortsScroll = false;
+let pendingHomeShortsScrollToken = 0;
+function scrollHomeToShorts() {
+    pendingHomeShortsScroll = true;
+}
+
+function scrollToPendingHomeShorts() {
+    if (!pendingHomeShortsScroll) return;
+    pendingHomeShortsScroll = false;
+    const token = ++pendingHomeShortsScrollToken;
+
+    const doScroll = () => {
+        if (token !== pendingHomeShortsScrollToken) return;
+        const section = document.getElementById('shortsSection');
+        if (section && section.style.display !== 'none') {
+            section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
+
+    requestAnimationFrame(doScroll);
+    // Neighbouring sections may still be painting; correct once more
+    setTimeout(doScroll, 400);
+}
+
 function toggleShortsMute() {
     const muted = !shortsShouldBeMuted();
     localStorage.setItem(SHORTS_MUTE_STORAGE_KEY, String(muted));
@@ -40291,9 +40320,10 @@ function shortsSlideHTML(event, profile) {
 }
 
 async function loadShortsImmersive() {
-    // Desktop keeps the grid; the immersive feed is a mobile affordance
+    // Desktop keeps the grid; take the visitor to the Shorts row instead
     if (!isImmersiveShortsViewport()) {
         navigateTo('/');
+        scrollHomeToShorts();
         return;
     }
 

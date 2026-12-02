@@ -5,6 +5,12 @@ Fix: the acceptance is no longer a browser-only flag — it lands in the same pa
 Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
 Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
 
+## v2.7.47 - 2026-12-03
+
+Add: a "Shorts" item in the main sidebar below History, so the feed is one tap away from anywhere; it highlights while the immersive view is open
+Add: the label is translated into all 12 shipped languages
+Fix: opening `/shorts` from a desktop-sized window now scrolls the home feed to the Shorts row instead of silently dropping the visitor at the top of Home
+
 ## v2.7.46 - 2026-12-03
 
 Add: the immersive Shorts rail now shows real counts — likes stream in from the reaction cache, comments are counted from replies, and zaps show the sats total, all patched into the slide without a re-render

@@ -32,6 +32,7 @@ const DEFAULT_EXCLUDES = new Set([
   'node_modules',
   'public',
   'tools',
+  'tests',
   'dist-nsite',
   'README.md',
   'CHANGELOG.md',
@@ -39,6 +40,9 @@ const DEFAULT_EXCLUDES = new Set([
   'package.json',
   'package-lock.json',
   'eslint.config.mjs',
+  'playwright.config.mjs',
+  'playwright-report',
+  'test-results',
   '.DS_Store',
 ]);
 

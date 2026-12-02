@@ -1,3 +1,5 @@
+import { exposeLegacyGlobals } from './js/legacy-globals.js';
+
 /* global fetchPeertubeVideoMetadataFromApi, gatherPeertubeStreamCandidates, finalizePublishedVideoEvents, WebTorrent, QRCode, getUserColor */
 //          ____  _      _
 //  ┌───┐  |  _ \| | ___| |__  ___
@@ -40140,6 +40142,29 @@ function getUserColor(pubkey) {
     const c = (hash & 0x00FFFFFF).toString(16).toUpperCase();
     return '#' + '00000'.substring(0, 6 - c.length) + c;
 }
+
+// Temporary bridge for classic callers. The list shrinks as each feature moves
+// to a module and each inline handler moves to data-action delegation.
+exposeLegacyGlobals({
+    allEvents, backToCreateModal, backToCreateModalFromLive, cancelConfirmModal, cancelNSFW, cancelRatioed,
+    cancelReport, changeLanguage, closeSidebarOnNavigate, confirmNSFW, connectWithBunker, copyEmbedCode,
+    copyGeneratedKey, copyNostrConnectURI, copyShareUrl, createAccount, createKind1VideoEvent, createLegacyNip71VideoEvent,
+    createNip71VideoEvent, deleteStreamThumbnail, deleteThumbnailUpload, deleteVideoUpload, ensureLoggedIn, escapeHtml,
+    finishAccountCreation, formatNumber, generateVideoDTag, handleAvatarSelect, handleDarkModeToggle, handleEditAvatarSelect,
+    handleLogout, handleNostrAddressInput, handleSettingsSyncToggle, hideConnectModal, hideCreateModal, hideEditProfileModal,
+    hideEditStreamModal, hideEditVideoModal, hideGoLiveModal, hideLoginModal, hideNotificationsModal, hidePrivateKeyModal,
+    hideSettingsModal, hideShareModal, hideSignupModal, hideUploadModal, loadNotifications, loginWithExtension,
+    loginWithPrivateKey, navigateTo, proceedRatioed, publishEvent, removeAvatarUpload, removeEditAvatarUpload,
+    resetSettings, runAfterLogin, saveCurrentAsDraft, saveProfile, saveSettings, showConfirmModal,
+    showConnectModal, showCreateModal, showGoLiveModal, showPrivateKeyModal, showSettingsModal, showSignupForm,
+    showSignupModal, showToast, showUploadModal, signEvent, stopRecording, submitReport,
+    switchCamera, switchShareTab, switchStreamType, syncSettingsNow, t, toggleKeyVisibility,
+    toggleMobileSearch, toggleNip65Relays, toggleNotificationSettings, togglePremiumBlossom, toggleQRDisplay, toggleRecording,
+    toggleSidebar, toggleUserMenu, toggleWotRelays, updateEmbedCode, updateNotificationSetting, videoEventLinks,
+    viewOwnProfile,
+}, {
+    currentUser: { get: () => currentUser, set: (value) => { currentUser = value; } },
+});
 
 // ===== IMMERSIVE SHORTS (full-screen vertical swipe, mobile) =====
 // Same approach Team Soapbox uses in Ditto's /shorts feed: the browser does the

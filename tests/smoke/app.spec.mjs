@@ -1,4 +1,15 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+import { collectInlineHandlers } from '../../tools/audit/app-graph.mjs';
+
+const HTML = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const INLINE_GLOBALS = [...collectInlineHandlers(HTML).keys()];
+const PEERTUBE_GLOBALS = readFileSync(new URL('../../peertube.js', import.meta.url), 'utf8')
+    .match(/\/\*\s*global\s+([\s\S]*?)\*\//)[1]
+    .split(',')
+    .map((name) => name.trim().split(/\s+/)[0])
+    .filter(Boolean);
 
 /**
  * Smoke tests for the built nsite artifact.
@@ -34,30 +45,46 @@ test('shell loads and exposes the legacy globals', async ({ page }) => {
     await expect(page.locator('#mainContent')).toBeVisible();
 
     const surface = await page.evaluate(() => ({
-        showLoginModal: typeof window.showLoginModal,
+        showConnectModal: typeof window.showConnectModal,
         toggleSidebar: typeof window.toggleSidebar,
         changeLanguage: typeof window.changeLanguage,
     }));
     expect(surface).toEqual({
-        showLoginModal: 'function',
+        showConnectModal: 'function',
         toggleSidebar: 'function',
         changeLanguage: 'function',
     });
+
+    const missing = await page.evaluate(
+        (names) => names.filter((name) => typeof window[name] !== 'function'),
+        INLINE_GLOBALS,
+    );
+    expect(missing).toEqual([]);
+
+    const missingPeertube = await page.evaluate(
+        (names) => names.filter((name) => typeof window[name] === 'undefined'),
+        PEERTUBE_GLOBALS,
+    );
+    expect(missingPeertube).toEqual([]);
     expect(errors).toEqual([]);
 });
 
 test('login modal opens and closes', async ({ page }) => {
     await page.goto('/');
-    await page.evaluate(() => window.showLoginModal());
-    await expect(page.locator('#loginModal')).toHaveClass(/active/);
-    await page.evaluate(() => window.hideLoginModal());
-    await expect(page.locator('#loginModal')).not.toHaveClass(/active/);
+    await page.evaluate(() => window.showPrivateKeyModal());
+    await expect(page.locator('#privateKeyModal')).toHaveClass(/active/);
+    await page.evaluate(() => window.hidePrivateKeyModal());
+    await expect(page.locator('#privateKeyModal')).not.toHaveClass(/active/);
 });
 
 test('theme toggle flips the document theme', async ({ page }) => {
     await page.goto('/');
-    const before = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    await page.evaluate(() => window.toggleTheme());
+    const before = await page.evaluate(() => {
+        const current = document.documentElement.getAttribute('data-theme');
+        document.getElementById('darkModeToggle').checked = current !== 'dark';
+        window.handleDarkModeToggle();
+        return current;
+    });
     const after = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
     expect(after).not.toBe(before);
 });

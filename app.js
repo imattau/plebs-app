@@ -53,6 +53,17 @@ import {
     SETTINGS_SYNC_KIND, SETTINGS_SYNC_D_TAG, SETTINGS_SYNC_VERSION, SETTINGS_STORAGE_KEY,
     SETTINGS_UPDATED_AT_KEY, SETTINGS_LEGACY_STORAGE_KEY, SETTINGS_SYNC_QUERY_TIMEOUT, SYNCED_SETTING_KEYS,
 } from './js/core/config.js';
+import { cancelConfirmModal, showConfirmModal } from './js/ui/confirm-modal.js';
+import { cacheLoadedImage, fetchAndCacheImage, getCachedImageUrl, isCrossOrigin } from './js/ui/image-cache.js';
+import { createRelayStatusIndicator, updateRelayStatusIndicator } from './js/ui/relay-status.js';
+import {
+    createLiveStreamSkeletonCard,
+    createShortSkeletonCard,
+    createSkeletonCard,
+    createSkeletonFollowingUserCard,
+    showLiveStreamSkeletonGrid,
+} from './js/ui/skeletons.js';
+import { showToast } from './js/ui/toast.js';
 
 /* global fetchPeertubeVideoMetadataFromApi, gatherPeertubeStreamCandidates, finalizePublishedVideoEvents, WebTorrent, QRCode */
 //          ____  _      _
@@ -154,12 +165,11 @@ let boostsCache = new Map();
 // Image asset cache for thumbnails and preview GIFs
 // Stores loaded images as blob URLs to avoid refetching when same video appears in multiple grids
 // Structure: Map<url, { blobUrl: string, size: number, lastAccessed: number }>
-const imageAssetCache = new Map();
+
  // 100MB max cache size
  // Max number of cached images
-let imageCacheTotalSize = 0;
+
 // Track URLs that failed due to CORS - don't retry fetching these
-const corsFailedUrls = new Set();
 
 // Mute list cache (NIP-51 kind 10000)
 let mutedUsersCache = new Set();
@@ -2476,191 +2486,24 @@ function updateViewCountsInUI(viewCounts) {
 }
 
 // Toast notification system
-const toastQueue = [];
-let toastContainer = null;
-
-function showToast(message, type = 'info', duration = 3000) {
-    if (!toastContainer) {
-        toastContainer = document.createElement('div');
-        toastContainer.className = 'toast-container';
-        document.body.appendChild(toastContainer);
-    }
-
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `
-        <span>${message}</span>
-    `;
-    toastContainer.appendChild(toast);
-
-    setTimeout(() => {
-        toast.style.animation = 'toastOut 0.3s ease forwards';
-        setTimeout(() => toast.remove(), 300);
-    }, duration);
-}
 
 // Confirmation modal system
-let confirmModalCallback = null;
-
-function showConfirmModal(title, message, onConfirm, options = {}) {
-    const modal = document.getElementById('confirmModal');
-    const titleEl = document.getElementById('confirmModalTitle');
-    const messageEl = document.getElementById('confirmModalMessage');
-    const confirmBtn = document.getElementById('confirmModalBtn');
-
-    titleEl.textContent = title;
-    messageEl.textContent = message;
-    confirmBtn.textContent = options.confirmText || 'Confirm';
-
-    // Add danger class for destructive actions
-    if (options.danger) {
-        confirmBtn.classList.add('danger');
-    } else {
-        confirmBtn.classList.remove('danger');
-    }
-
-    confirmModalCallback = onConfirm;
-    confirmBtn.onclick = () => {
-        // Save callback reference before hiding (which clears it)
-        const callback = confirmModalCallback;
-        hideConfirmModal();
-        if (callback) {
-            callback();
-        }
-    };
-
-    modal.classList.add('active');
-}
-
-function hideConfirmModal() {
-    const modal = document.getElementById('confirmModal');
-    modal.classList.remove('active');
-    confirmModalCallback = null;
-}
-
-function cancelConfirmModal() {
-    hideConfirmModal();
-}
 
 // Skeleton loader generator
-function createSkeletonCard() {
-    return `
-        <div class="video-card skeleton-card">
-            <div class="skeleton skeleton-thumbnail"></div>
-            <div class="video-info">
-                <div class="skeleton-info">
-                    <div class="skeleton skeleton-avatar"></div>
-                    <div class="skeleton-details">
-                        <div class="skeleton skeleton-text title"></div>
-                        <div class="skeleton skeleton-text subtitle"></div>
-                        <div class="skeleton skeleton-text small"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-}
 
 // Skeleton loader for short cards (vertical 9:16 aspect ratio)
-function createShortSkeletonCard() {
-    return `
-        <div class="video-card short-card skeleton-card skeleton-short-card">
-            <div class="skeleton skeleton-thumbnail"></div>
-            <div class="video-info">
-                <div class="skeleton-info">
-                    <div class="skeleton skeleton-avatar"></div>
-                    <div class="skeleton-details">
-                        <div class="skeleton skeleton-text title"></div>
-                        <div class="skeleton skeleton-text subtitle"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-function showSkeletonGrid(container, count = 8) {
-    let skeletons = '';
-    for (let i = 0; i < count; i++) {
-        skeletons += createSkeletonCard();
-    }
-    container.innerHTML = `<div class="video-grid">${skeletons}</div>`;
-}
 
 // Skeleton card for following page user cards (vertical layout with centered avatar)
-function createSkeletonFollowingUserCard() {
-    return `
-        <div class="following-user-card skeleton-user-card">
-            <div class="skeleton skeleton-user-avatar-large"></div>
-            <div class="skeleton skeleton-text skeleton-user-name"></div>
-            <div class="skeleton skeleton-text skeleton-user-nip05"></div>
-        </div>
-    `;
-}
 
 // Skeleton card for search page user cards (horizontal layout)
-function createSkeletonUserSearchCard() {
-    return `
-        <div class="user-search-card skeleton-user-card">
-            <div class="skeleton skeleton-user-avatar-medium"></div>
-            <div class="skeleton-user-info">
-                <div class="skeleton skeleton-text skeleton-user-name-wide"></div>
-                <div class="skeleton skeleton-text skeleton-user-nip05"></div>
-                <div class="skeleton skeleton-text skeleton-user-about"></div>
-            </div>
-        </div>
-    `;
-}
 
 // Show skeleton grid for user cards (following page)
-function showSkeletonFollowingUsersGrid(container, count = 6) {
-    let skeletons = '';
-    for (let i = 0; i < count; i++) {
-        skeletons += createSkeletonFollowingUserCard();
-    }
-    container.innerHTML = skeletons;
-}
 
 // Show skeleton grid for user cards (search page)
-function showSkeletonUserSearchGrid(container, count = 3) {
-    let skeletons = '';
-    for (let i = 0; i < count; i++) {
-        skeletons += createSkeletonUserSearchCard();
-    }
-    container.innerHTML = skeletons;
-}
 
 // Skeleton card for live stream cards
-function createLiveStreamSkeletonCard() {
-    return `
-        <div class="video-card skeleton-card skeleton-live-card">
-            <div class="skeleton skeleton-thumbnail">
-                <div class="skeleton-live-badge"></div>
-                <div class="skeleton-live-viewers"></div>
-            </div>
-            <div class="video-info">
-                <div class="skeleton-info">
-                    <div class="skeleton skeleton-avatar"></div>
-                    <div class="skeleton-details">
-                        <div class="skeleton skeleton-text title"></div>
-                        <div class="skeleton skeleton-text subtitle"></div>
-                    </div>
-                </div>
-                <div class="skeleton skeleton-text skeleton-title-large"></div>
-                <div class="skeleton skeleton-text small"></div>
-            </div>
-        </div>
-    `;
-}
 
 // Show skeleton grid for live stream cards
-function showLiveStreamSkeletonGrid(container, count = 4) {
-    let skeletons = '';
-    for (let i = 0; i < count; i++) {
-        skeletons += createLiveStreamSkeletonCard();
-    }
-    container.innerHTML = skeletons;
-}
 
 // Lazy loading with Intersection Observer
 let lazyLoadObserver = null;
@@ -2770,279 +2613,26 @@ function observeLazyCards() {
 
 // Image asset cache functions for reusing loaded thumbnails and preview GIFs
 // Check if an image URL is already cached and return the blob URL if available
-function getCachedImageUrl(originalUrl) {
-    if (!originalUrl) return null;
-    const cached = imageAssetCache.get(originalUrl);
-    if (cached) {
-        // Update last accessed time for LRU
-        cached.lastAccessed = Date.now();
-        return cached.blobUrl;
-    }
-    return null;
-}
 
 // Fetch and cache an image, returning a blob URL for reuse
 // Returns null if CORS blocks the request - caller should fall back to direct img src
-async function fetchAndCacheImage(url) {
-    if (!url) return null;
-
-    // Check if already cached
-    const cached = getCachedImageUrl(url);
-    if (cached) return cached;
-
-    // Skip URLs that previously failed due to CORS
-    if (corsFailedUrls.has(url)) return null;
-
-    try {
-        const response = await fetch(url, { mode: 'cors' });
-        if (!response.ok) return null;
-
-        const blob = await response.blob();
-        const size = blob.size;
-
-        // Evict old entries if needed before adding new one
-        evictImageCacheIfNeeded(size);
-
-        const blobUrl = URL.createObjectURL(blob);
-        imageAssetCache.set(url, {
-            blobUrl,
-            size,
-            lastAccessed: Date.now()
-        });
-        imageCacheTotalSize += size;
-
-        return blobUrl;
-    } catch (e) {
-        // CORS or network error - mark URL to avoid retrying
-        // This allows the image to load via <img> tag which doesn't require CORS
-        corsFailedUrls.add(url);
-        return null;
-    }
-}
 
 // Evict oldest entries from cache if over limits
-function evictImageCacheIfNeeded(incomingSize = 0) {
-    // Check if we need to evict based on entry count or size
-    while (
-        (imageAssetCache.size >= IMAGE_CACHE_MAX_ENTRIES ||
-            imageCacheTotalSize + incomingSize > IMAGE_CACHE_MAX_SIZE) &&
-        imageAssetCache.size > 0
-    ) {
-        // Find the least recently accessed entry
-        let oldestKey = null;
-        let oldestTime = Infinity;
-
-        for (const [key, value] of imageAssetCache) {
-            if (value.lastAccessed < oldestTime) {
-                oldestTime = value.lastAccessed;
-                oldestKey = key;
-            }
-        }
-
-        if (oldestKey) {
-            const entry = imageAssetCache.get(oldestKey);
-            if (entry) {
-                // Revoke the blob URL to free memory
-                URL.revokeObjectURL(entry.blobUrl);
-                imageCacheTotalSize -= entry.size;
-                imageAssetCache.delete(oldestKey);
-            }
-        } else {
-            break;
-        }
-    }
-}
 
 // Clear the entire image cache (useful on navigation or memory pressure)
-function clearImageCache() {
-    for (const [, entry] of imageAssetCache) {
-        URL.revokeObjectURL(entry.blobUrl);
-    }
-    imageAssetCache.clear();
-    imageCacheTotalSize = 0;
-}
 
 // Apply cached image to an img element if available
-function applyCachedImage(imgElement, originalUrl) {
-    const cachedUrl = getCachedImageUrl(originalUrl);
-    if (cachedUrl) {
-        imgElement.src = cachedUrl;
-        return true;
-    }
-    return false;
-}
 
 // Load image with caching - fetches, caches, and applies to element
-async function loadImageWithCache(imgElement, originalUrl, onLoad) {
-    if (!originalUrl) return;
-
-    // First check if already cached
-    const cachedUrl = getCachedImageUrl(originalUrl);
-    if (cachedUrl) {
-        imgElement.src = cachedUrl;
-        if (onLoad) onLoad();
-        return;
-    }
-
-    // Try to fetch and cache
-    const blobUrl = await fetchAndCacheImage(originalUrl);
-    if (blobUrl) {
-        imgElement.src = blobUrl;
-        if (onLoad) onLoad();
-    } else {
-        // Fall back to direct URL loading
-        imgElement.src = originalUrl;
-        imgElement.onload = onLoad;
-    }
-}
 
 // Check if a URL is cross-origin (different host than current page)
-function isCrossOrigin(url) {
-    try {
-        const urlObj = new URL(url, window.location.origin);
-        return urlObj.origin !== window.location.origin;
-    } catch {
-        return true; // Assume cross-origin if URL parsing fails
-    }
-}
 
 // Cache an already-loaded image element (called from onload for immediate-load images)
 // Only caches same-origin images - cross-origin images rely on browser cache
-function cacheLoadedImage(imgElement) {
-    const originalUrl = imgElement.dataset.originalSrc;
-    if (!originalUrl) return;
-
-    // Skip if already cached
-    if (imageAssetCache.has(originalUrl)) return;
-
-    // Skip cross-origin URLs - they can't be fetched due to CORS
-    // Browser cache will handle them when loaded via <img> tags
-    if (isCrossOrigin(originalUrl)) return;
-
-    // Fetch and cache in background (browser should serve from cache)
-    fetchAndCacheImage(originalUrl).catch(() => {
-        // Silently ignore cache failures
-    });
-}
 
 // Relay status indicator UI
-let relayStatusDropdownVisible = false;
-
-function createRelayStatusIndicator() {
-    // Remove existing indicator if any
-    const existing = document.querySelector('.relay-status-indicator');
-    if (existing) existing.remove();
-
-    const existingDropdown = document.querySelector('.relay-status-dropdown');
-    if (existingDropdown) existingDropdown.remove();
-
-    const indicator = document.createElement('div');
-    indicator.className = 'relay-status-indicator';
-    indicator.setAttribute('role', 'status');
-    indicator.setAttribute('aria-live', 'polite');
-    indicator.onclick = toggleRelayStatusDropdown;
-
-    const dropdown = document.createElement('div');
-    dropdown.className = 'relay-status-dropdown';
-    dropdown.id = 'relayStatusDropdown';
-
-    document.body.appendChild(indicator);
-    document.body.appendChild(dropdown);
-
-    updateRelayStatusIndicator();
-}
-
-function updateRelayStatusIndicator() {
-    const indicator = document.querySelector('.relay-status-indicator');
-    if (!indicator) return;
-
-    // Only show read relays in the status indicator (not publish-only relays like sendit)
-    const displayRelays = RELAY_URLS;
-    const statuses = new Map(PlebsNostr.getRelayStatus().map((entry) => [entry.url, entry]));
-    let connectedCount = 0;
-    let totalLatency = 0;
-    let latencyCount = 0;
-
-    displayRelays.forEach(url => {
-        const entry = statuses.get(url);
-        if (entry?.connected) {
-            connectedCount++;
-            if (entry.latency) {
-                totalLatency += entry.latency;
-                latencyCount++;
-            }
-        }
-    });
-
-    const avgLatency = latencyCount > 0 ? Math.round(totalLatency / latencyCount) : null;
-    const status = connectedCount === 0 ? 'disconnected' :
-        connectedCount < displayRelays.length / 2 ? 'connecting' : 'connected';
-
-    indicator.innerHTML = `
-        <span class="status-dot ${status}"></span>
-        <span class="relay-count">${connectedCount}/${displayRelays.length}</span>
-        ${avgLatency ? `<span class="latency">${avgLatency}ms</span>` : ''}
-    `;
-    indicator.title = `${connectedCount} of ${displayRelays.length} relays connected`;
-
-    // Update dropdown if visible
-    if (relayStatusDropdownVisible) {
-        updateRelayStatusDropdown();
-    }
-}
-
-function toggleRelayStatusDropdown() {
-    const dropdown = document.getElementById('relayStatusDropdown');
-    if (!dropdown) return;
-
-    relayStatusDropdownVisible = !relayStatusDropdownVisible;
-    dropdown.classList.toggle('active', relayStatusDropdownVisible);
-
-    if (relayStatusDropdownVisible) {
-        updateRelayStatusDropdown();
-    }
-}
-
-function updateRelayStatusDropdown() {
-    const dropdown = document.getElementById('relayStatusDropdown');
-    if (!dropdown) return;
-
-    // Only show read relays in the dropdown (not publish-only relays like sendit)
-    const displayRelays = RELAY_URLS;
-    const statuses = new Map(PlebsNostr.getRelayStatus().map((entry) => [entry.url, entry]));
-
-    let html = '<h4>Relay Connections</h4>';
-
-    displayRelays.forEach(url => {
-        const entry = statuses.get(url);
-        const isConnected = Boolean(entry?.connected);
-        const latency = entry?.latency;
-        const latencyClass = latency ? (latency < 200 ? 'fast' : latency < 500 ? 'medium' : 'slow') : '';
-
-        html += `
-            <div class="relay-item">
-                <span class="relay-url">${url.replace('wss://', '')}</span>
-                <div class="relay-info">
-                    ${latency ? `<span class="relay-latency ${latencyClass}">${latency}ms</span>` : ''}
-                    <span class="status-dot ${isConnected ? 'connected' : 'disconnected'}"></span>
-                </div>
-            </div>
-        `;
-    });
-
-    dropdown.innerHTML = html;
-}
 
 // Close dropdown when clicking outside
-document.addEventListener('click', (e) => {
-    if (relayStatusDropdownVisible &&
-        !e.target.closest('.relay-status-indicator') &&
-        !e.target.closest('.relay-status-dropdown')) {
-        relayStatusDropdownVisible = false;
-        const dropdown = document.getElementById('relayStatusDropdown');
-        if (dropdown) dropdown.classList.remove('active');
-    }
-});
 
 // Search debouncing
 let searchDebounceTimeout = null;

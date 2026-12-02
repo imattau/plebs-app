@@ -9,6 +9,8 @@
 
 export let currentUser = null;
 
+export let currentView = 'home';
+
 export let allEvents = new Map();
 
 export let profileCache = new Map();
@@ -47,6 +49,50 @@ export let userSettings = {
         newFollowers: true
     }
 };
+
+export let mutedUsersCache = new Set();
+
+export let muteListLoaded = false;
+
+export let sessionUnhiddenMutedUsers = new Set();
+
+export let userFollowsCache = new Set();
+
+export let userFollowsLoaded = false;
+
+export let reportsCache = {
+    eventReports: new Map(),
+    pubkeyReports: new Map(),
+    loadedEvents: new Set(),
+    loadedPubkeys: new Set()
+};
+
+export let adminBlocklist = {
+    events: new Set(),    // Blocked event IDs (videos)
+    pubkeys: new Set()    // Blocked user pubkeys
+};
+
+export let adminBlocklistLoaded = false;
+
+/** Set muteListLoaded. */
+export function setMuteListLoaded(value) {
+    muteListLoaded = value;
+}
+
+/** Set userFollowsLoaded. */
+export function setUserFollowsLoaded(value) {
+    userFollowsLoaded = value;
+}
+
+/** Set adminBlocklistLoaded. */
+export function setAdminBlocklistLoaded(value) {
+    adminBlocklistLoaded = value;
+}
+
+/** Replace the current route id (home, liked, profile-<pubkey>, ...). */
+export function setCurrentView(value) {
+    currentView = value;
+}
 
 /** Replace the signed-in user (null when logged out). */
 export function setCurrentUser(value) {

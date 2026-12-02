@@ -54,8 +54,10 @@ import {
     SETTINGS_UPDATED_AT_KEY, SETTINGS_LEGACY_STORAGE_KEY, SETTINGS_SYNC_QUERY_TIMEOUT, SYNCED_SETTING_KEYS,
 } from './js/core/config.js';
 import {
-    allEvents, boostsCache, currentUser, pendingViewRequests, profileCache, reactionsCache,
-    setCurrentUser, setUserSettings, userSettings,
+    adminBlocklist, adminBlocklistLoaded, allEvents, boostsCache, currentUser, currentView,
+    muteListLoaded, mutedUsersCache, pendingViewRequests, profileCache, reactionsCache, reportsCache,
+    sessionUnhiddenMutedUsers, setAdminBlocklistLoaded, setCurrentUser, setCurrentView, setMuteListLoaded,
+    setUserFollowsLoaded, setUserSettings, userFollowsCache, userFollowsLoaded, userSettings,
     videoCoordinateIndex, videoEventLinks, videoLinkIndex, videoViewsCache,
 } from './js/core/state.js';
 import { publishEvent, queryEvents, subscribeEvents } from './js/nostr/client.js';
@@ -63,6 +65,8 @@ import { generatePoW, validateEventPoW } from './js/nostr/pow.js';
 import { deleteDraft, getDraft, getDrafts, loadDraftsFromNostr, saveDraft, saveDraftToNostr } from './js/nostr/drafts.js';
 import { getCachedViewCount, loadVideoViews, loadViewsForVideos, recordVideoShare, setCachedViewCount } from './js/nostr/views.js';
 import { setEventSigner } from './js/nostr/signer.js';
+import { isUserMuted, shouldShowMutedContent, unhideMutedUser } from './js/features/moderation.js';
+import { loadAboutPage, loadContactPage, loadDmcaPage, loadFaqPage, loadPrivacyPage, loadTermsPage, toggleFaqItem } from './js/features/pages.js';
 import {
     indexVideoLink, generateVideoDTag, isThumbnailOrientationValid, createNip71VideoEvent,
     createKind1VideoEvent, createLegacyNip71VideoEvent, isNip71ShortKind, isNip71Kind,
@@ -126,7 +130,6 @@ let relayConnections = {};
 const relayReconnectAttempts = new Map();
 const relayReconnectTimers = new Map();
 
-let currentView = 'home';
 let uploadedVideoHash = null;
 
 // Upload state tracking for immediate uploads
@@ -186,35 +189,19 @@ let isInitializingSettings = false;
 // Track URLs that failed due to CORS - don't retry fetching these
 
 // Mute list cache (NIP-51 kind 10000)
-let mutedUsersCache = new Set();
-let muteListLoaded = false;
+
 // Session-based "temporarily show" for muted user content
-let sessionUnhiddenMutedUsers = new Set();
 
 // User's follows cache (kind 3) - Set of pubkeys user follows
-let userFollowsCache = new Set();
-let userFollowsLoaded = false;
 
 // Reports cache (NIP-56 kind 1984) - Maps event/pubkey to Set of reporter pubkeys
 // Structure: { eventReports: Map<eventId, Set<reporterPubkey>>, pubkeyReports: Map<pubkey, Set<reporterPubkey>> }
-let reportsCache = {
-    eventReports: new Map(),
-    pubkeyReports: new Map(),
-    loadedEvents: new Set(),
-    loadedPubkeys: new Set()
-};
 
 // Admin configuration
 
  // NIP-51 parameterized replaceable list
 
 // Admin blocklist cache (fetched from Nostr, cached in localStorage)
-let adminBlocklist = {
-    events: new Set(),    // Blocked event IDs (videos)
-    pubkeys: new Set()    // Blocked user pubkeys
-};
-
-let adminBlocklistLoaded = false;
 
 // Check if current user is admin
 function isAdmin() {
@@ -281,10 +268,10 @@ async function fetchAdminBlocklistFromNostr() {
             saveAdminBlocklistCache();
         }
 
-        adminBlocklistLoaded = true;
+        setAdminBlocklistLoaded(true);
     } catch (e) {
         console.error('Failed to fetch admin blocklist from Nostr:', e);
-        adminBlocklistLoaded = true; // Mark as loaded even on error to not block app
+        setAdminBlocklistLoaded(true); // Mark as loaded even on error to not block app
     }
 }
 
@@ -1451,7 +1438,7 @@ function clearStoredLogin() {
     }
     // Clear mute list cache
     mutedUsersCache.clear();
-    muteListLoaded = false;
+    setMuteListLoaded(false);
     sessionUnhiddenMutedUsers.clear();
     updateUserInterface();
 }
@@ -5565,327 +5552,6 @@ async function handleRoute() {
 }
 
 // Show notifications modal and fetch notifications
-async function loadNotifications() {
-    if (!currentUser) {
-        if (!await ensureLoggedIn()) {
-            return;
-        }
-    }
-
-    const modal = document.getElementById("notificationsModal");
-    const list = document.getElementById("notificationsList");
-    list.innerHTML = '<div class="spinner"></div>';
-    modal.classList.add("active");
-
-    // Mark notifications as viewed when modal is opened
-    markNotificationsViewed();
-
-    try {
-        const userVideosFilter = {
-            kinds: ALL_VIDEO_KINDS,
-            authors: [currentUser.pubkey]
-        };
-
-        const userVideos = await fetchEvents(userVideosFilter);
-        const videoIds = userVideos.map(e => e.id);
-
-        if (videoIds.length === 0) {
-            list.innerHTML = `<p style="text-align: center; color: var(--text-secondary);">${t('empty.noVideosToMonitor')}</p>`;
-            return;
-        }
-
-        // Fetch reactions
-        const reactions = [];
-        const reactionFilter = {
-            kinds: [7],
-            '#e': videoIds
-        };
-
-        const reactionAuthors = new Set();
-
-        await new Promise((resolve) => {
-            queryEvents(reactionFilter, (reactionEvent) => {
-                const videoId = reactionEvent.tags.find(t => t[0] === 'e')?.[1];
-                if (
-                    videoId &&
-                    videoIds.includes(videoId) &&
-                    reactionEvent.pubkey !== currentUser.pubkey
-                ) {
-                    reactions.push(reactionEvent);
-                    // Collect reaction authors for validation
-                    reactionAuthors.add(reactionEvent.pubkey);
-                }
-            }, resolve);
-        });
-
-        // Validate reaction authors
-        const validatedAuthors = new Set();
-
-        if (reactionAuthors.size > 0) {
-            const profileFilter = {
-                kinds: [0],
-                authors: Array.from(reactionAuthors)
-            };
-
-            await new Promise((resolve) => {
-                queryEvents(profileFilter, async (profileEvent) => {
-                    try {
-                        const profile = JSON.parse(profileEvent.content);
-                        profileCache.set(profileEvent.pubkey, profile);
-
-                        if (profile.nip05) {
-                            const isValid = await validateNip05(profile.nip05, profileEvent.pubkey);
-                            if (isValid) {
-                                validatedAuthors.add(profileEvent.pubkey);
-                            }
-                        }
-                    } catch (e) {
-                        console.error('Failed to parse profile:', e);
-                    }
-                }, resolve);
-            });
-        }
-
-        // Filter reactions to only include validated authors
-        const validReactions = reactions.filter(r => validatedAuthors.has(r.pubkey));
-
-        // Fetch replies
-        const replies = [];
-        const repliesFilter = {
-            kinds: [1],
-            '#e': videoIds
-        };
-
-        await new Promise((resolve) => {
-            queryEvents(repliesFilter, (event) => {
-                const videoId = event.tags.find(t => t[0] === 'e')?.[1];
-                if (
-                    videoId &&
-                    videoIds.includes(videoId) &&
-                    event.pubkey !== currentUser.pubkey
-                ) {
-                    replies.push(event);
-                }
-            }, resolve);
-        });
-
-        // Fetch zaps
-        const zaps = [];
-        const zapsFilter = {
-            kinds: [9735], // Zap receipts
-            '#e': videoIds
-        };
-
-        await new Promise((resolve) => {
-            queryEvents(zapsFilter, (zapEvent) => {
-                const videoId = zapEvent.tags.find(t => t[0] === 'e')?.[1];
-                if (videoId && videoIds.includes(videoId)) {
-                    // Extract zapper pubkey from the 'P' tag (uppercase P for zap receipts)
-                    const zapperTag = zapEvent.tags.find(t => t[0] === 'P');
-                    if (zapperTag && zapperTag[1] !== currentUser.pubkey) {
-                        zaps.push(zapEvent);
-                    }
-                }
-            }, resolve);
-        });
-
-        // Fetch live chat mentions (kind 1311 messages that mention the current user)
-        const chatMentions = [];
-        const myProfile = profileCache.get(currentUser.pubkey);
-        const myName = myProfile?.name || myProfile?.display_name || '';
-
-        // First, fetch user's live streams to build 'a' tags
-        const userStreamsFilter = {
-            kinds: [NIP53_LIVE_EVENT_KIND],
-            authors: [currentUser.pubkey]
-        };
-        const userStreams = await fetchEvents(userStreamsFilter);
-
-        // Build 'a' tags for user's streams and map them to event IDs
-        const streamATags = [];
-        const aTagToEventId = new Map();
-        for (const stream of userStreams) {
-            const liveData = parseLiveEvent(stream);
-            if (liveData && liveData.dTag) {
-                const aTagValue = `${NIP53_LIVE_EVENT_KIND}:${stream.pubkey}:${liveData.dTag}`;
-                streamATags.push(aTagValue);
-                aTagToEventId.set(aTagValue, stream.id);
-                allEvents.set(stream.id, stream);
-            }
-        }
-
-        if (myName && streamATags.length > 0) {
-            const chatMentionFilter = {
-                kinds: [NIP53_LIVE_CHAT_KIND],
-                '#a': streamATags,
-                limit: 200,
-                since: Math.floor(Date.now() / 1000) - (30 * 24 * 60 * 60) // Last 30 days
-            };
-
-            await new Promise((resolve) => {
-                queryEvents(chatMentionFilter, (chatEvent) => {
-                    // Check if the message mentions the current user
-                    if (chatEvent.pubkey !== currentUser.pubkey) {
-                        const mentionPattern = new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-                        if (mentionPattern.test(chatEvent.content)) {
-                            // Attach the stream event ID for easy lookup later
-                            const aTag = chatEvent.tags?.find(t => t[0] === 'a')?.[1];
-                            if (aTag) {
-                                chatEvent._streamEventId = aTagToEventId.get(aTag);
-                            }
-                            chatMentions.push(chatEvent);
-                        }
-                    }
-                }, resolve);
-            });
-        }
-
-        // Combine and sort all notifications (using filtered reactions)
-        const notifications = [...validReactions, ...replies, ...zaps, ...chatMentions].sort((a, b) => b.created_at - a.created_at);
-
-        if (notifications.length === 0) {
-            list.innerHTML = `<p style="text-align: center; color: var(--text-secondary);">${t('empty.noRecentActivity')}</p>`;
-            return;
-        }
-
-        // Fetch profiles for all notification authors (already have profiles for reactions)
-        const uniquePubkeys = [...new Set([
-            ...notifications.filter(n => n.kind === 1).map(n => n.pubkey), // replies
-            ...notifications.filter(n => n.kind === NIP53_LIVE_CHAT_KIND).map(n => n.pubkey), // chat mentions
-            ...notifications.filter(n => n.kind === 9735).map(n => {
-                const zapperTag = n.tags.find(t => t[0] === 'P');
-                return zapperTag ? zapperTag[1] : null;
-            }).filter(Boolean)
-        ])];
-
-        const profilePromises = uniquePubkeys.map(pubkey => fetchUserProfile(pubkey));
-        await Promise.all(profilePromises);
-
-        list.innerHTML = '';
-
-        // Get notification settings
-        const notifSettings = userSettings.notifications || {};
-
-        notifications.forEach(event => {
-            const isReaction = event.kind === 7;
-            const isReply = event.kind === 1;
-            const isZap = event.kind === 9735;
-            const isChatMention = event.kind === NIP53_LIVE_CHAT_KIND;
-
-            // Skip based on notification settings
-            if (isReaction && notifSettings.reactions === false) return;
-            if (isReply && notifSettings.replies === false) return;
-            if (isZap && notifSettings.zaps === false) return;
-            if (isChatMention && notifSettings.chatMentions === false) return;
-
-            // Get the pubkey of the person who triggered the notification
-            let notificationPubkey;
-            if (isZap) {
-                const zapperTag = event.tags.find(t => t[0] === 'P');
-                notificationPubkey = zapperTag ? zapperTag[1] : '';
-            } else {
-                notificationPubkey = event.pubkey;
-            }
-
-            // Skip notifications from muted users
-            if (isUserMuted(notificationPubkey)) return;
-
-            // For chat mentions, get the stream info from the attached event ID
-            let videoId, videoTitle, streamEventId;
-            if (isChatMention) {
-                // Use the stream event ID we attached during fetch
-                streamEventId = event._streamEventId;
-                // Try to get the stream title
-                const streamEvent = streamEventId ? allEvents.get(streamEventId) : null;
-                if (streamEvent) {
-                    const liveData = parseLiveEvent(streamEvent);
-                    videoTitle = liveData?.title || 'Live Stream';
-                } else {
-                    videoTitle = 'Live Stream';
-                }
-            } else {
-                const originalVideoId = event.tags.find(t => t[0] === 'e')?.[1];
-                const video = userVideos.find(v => v.id === originalVideoId);
-                const parsedVideo = video ? parseVideoEvent(video) : null;
-                videoTitle = parsedVideo?.title || 'Unknown Video';
-
-                // For legacy kinds (1, 21, 22), find the NIP-71 addressable counterpart
-                videoId = originalVideoId;
-                if (video && (video.kind === 1 || video.kind === NIP71_VIDEO_KIND_LEGACY || video.kind === NIP71_SHORT_KIND_LEGACY)) {
-                    const dTag = video.tags?.find(t => t[0] === 'd')?.[1] ||
-                        video.tags?.find(t => t[0] === 'nip71-d')?.[1];
-                    if (dTag) {
-                        // Find the NIP-71 addressable counterpart with the same d-tag
-                        const nip71Video = userVideos.find(v =>
-                            (v.kind === NIP71_VIDEO_KIND || v.kind === NIP71_SHORT_KIND) &&
-                            v.tags?.find(t => t[0] === 'd')?.[1] === dTag
-                        );
-                        if (nip71Video) {
-                            videoId = nip71Video.id;
-                        }
-                    }
-                }
-            }
-
-            const profile = profileCache.get(notificationPubkey) || {};
-            const displayName = profile.name || profile.display_name || `User ${notificationPubkey.slice(0, 8)}`;
-            const avatarUrl = profile.picture || profile.avatar || '';
-            const nip05 = profile.nip05 || '';
-
-            let content;
-            if (isZap) {
-                // Extract amount from bolt11 tag
-                const bolt11Tag = event.tags.find(t => t[0] === 'bolt11');
-                const amount = bolt11Tag ? extractAmountFromBolt11(bolt11Tag[1]) : 0;
-                content = `Zapped: ${formatSats(amount)} sats ⚡`;
-            } else if (isChatMention) {
-                content = `Mentioned you: "${event.content.slice(0, 40)}${event.content.length > 40 ? '...' : ''}"`;
-            } else {
-                content = isReaction
-                    ? `Reacted: ${event.content}`
-                    : `Replied: "${event.content.slice(0, 40)}${event.content.length > 40 ? '...' : ''}"`;
-            }
-
-            const timestamp = formatTimestamp(event.created_at);
-
-            // Determine the link based on notification type
-            const linkHref = isChatMention && streamEventId
-                ? `#/live/${streamEventId}`
-                : `#/video/${videoId}`;
-
-            const item = document.createElement('div');
-            item.className = 'notification-item';
-            item.innerHTML = `
-                <div class="notification-content">
-                    <div class="notification-author">
-                        ${avatarUrl ? `
-                            <div class="notification-avatar">
-                                <img src="${avatarUrl}" alt="${displayName}">
-                            </div>
-                        ` : ''}
-                        <div>
-                            <div style="font-weight: 500;">${displayName}</div>
-                            ${nip05 ? `<div style="font-size: 0.75rem; color: var(--text-secondary);">${nip05}</div>` : ''}
-                            <div style="font-size: 0.875rem; color: var(--text-secondary);">${timestamp}</div>
-                        </div>
-                    </div>
-                    <div style="margin-top: 0.25rem; ${isZap ? 'color: #f7931a; font-weight: 500;' : ''}">${content}</div>
-                    <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.25rem;">on "${videoTitle || 'Live Stream'}"</div>
-                </div>
-                <a href="${linkHref}" onclick="hideNotificationsModal();" class="notification-link">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>
-                    </svg>
-                </a>
-            `;
-            list.appendChild(item);
-        });
-
-    } catch (error) {
-        console.error("Failed to load notifications:", error);
-        list.innerHTML = `<div class="error-message">${t('empty.failedLoadNotifications')}</div>`;
-    }
-}
 
 // Fetch events via stream
 function fetchEvents(filter) {
@@ -5898,174 +5564,20 @@ function fetchEvents(filter) {
 }
 
 // Close modal
-function hideNotificationsModal() {
-    document.getElementById("notificationsModal").classList.remove("active");
-    // Reset to notifications view when closing
-    const settingsPanel = document.getElementById('notificationSettingsPanel');
-    const notificationsList = document.getElementById('notificationsList');
-    const settingsBtn = document.querySelector('.notification-settings-btn');
-    const title = document.getElementById('notificationsModalTitle');
-    if (settingsPanel) settingsPanel.style.display = 'none';
-    if (notificationsList) notificationsList.style.display = 'flex';
-    if (settingsBtn) settingsBtn.classList.remove('active');
-    if (title) title.textContent = t('header.notifications');
-}
 
 // Toggle notification settings panel
-function toggleNotificationSettings() {
-    const settingsPanel = document.getElementById('notificationSettingsPanel');
-    const notificationsList = document.getElementById('notificationsList');
-    const settingsBtn = document.querySelector('.notification-settings-btn');
-    const title = document.getElementById('notificationsModalTitle');
-
-    const showingSettings = settingsPanel.style.display === 'none';
-
-    if (showingSettings) {
-        // Show settings
-        settingsPanel.style.display = 'block';
-        notificationsList.style.display = 'none';
-        settingsBtn.classList.add('active');
-        title.textContent = t('settings.notificationSettings') || 'Notification Settings';
-        // Sync checkboxes with current settings
-        syncNotificationSettingsUI();
-    } else {
-        // Show notifications
-        settingsPanel.style.display = 'none';
-        notificationsList.style.display = 'flex';
-        settingsBtn.classList.remove('active');
-        title.textContent = t('header.notifications');
-    }
-}
 
 // Sync notification settings UI with current userSettings
-function syncNotificationSettingsUI() {
-    const settings = userSettings.notifications || {};
-    document.getElementById('notifReactions').checked = settings.reactions !== false;
-    document.getElementById('notifReplies').checked = settings.replies !== false;
-    document.getElementById('notifZaps').checked = settings.zaps !== false;
-    document.getElementById('notifChatMentions').checked = settings.chatMentions !== false;
-    document.getElementById('notifNewFollowers').checked = settings.newFollowers !== false;
-}
 
 // Update a notification setting
-async function updateNotificationSetting(setting, enabled) {
-    // Ensure notifications object exists
-    if (!userSettings.notifications) {
-        userSettings.notifications = {
-            reactions: true,
-            replies: true,
-            zaps: true,
-            chatMentions: true,
-            newFollowers: true
-        };
-    }
-
-    userSettings.notifications[setting] = enabled;
-
-    // Save locally, then to Nostr when sync is enabled
-    persistSettingsLocally(userSettings);
-
-    if (currentUser && userSettings.saveToNostr) {
-        saveSettingsToNostr().catch(err => console.error('Failed to sync notification settings to Nostr:', err));
-    } else {
-        setSettingsSyncState(currentUser ? 'disabled' : 'local');
-    }
-}
 
 // Check for new notifications in background and update badge
-async function checkNotificationsInBackground() {
-    if (!currentUser) return;
-
-    try {
-        const userVideosFilter = {
-            kinds: ALL_VIDEO_KINDS,
-            authors: [currentUser.pubkey]
-        };
-
-        const userVideos = await fetchEvents(userVideosFilter);
-        const videoIds = userVideos.map(e => e.id);
-
-        if (videoIds.length === 0) {
-            updateNotificationBadge(0);
-            return;
-        }
-
-        // Get last viewed time from userSettings (synced via Nostr) or fall back to localStorage
-        const lastViewedTime = userSettings?.lastNotificationView || parseInt(localStorage.getItem(STORAGE_KEYS.lastNotificationView) || '0', 10);
-
-        // Get notification settings
-        const notifSettings = userSettings.notifications || {};
-
-        // Fetch notification types based on settings
-        const fetchPromises = [];
-        if (notifSettings.reactions !== false) {
-            fetchPromises.push(fetchNotificationEvents({ kinds: [7], '#e': videoIds }, videoIds));
-        }
-        if (notifSettings.replies !== false) {
-            fetchPromises.push(fetchNotificationEvents({ kinds: [1], '#e': videoIds }, videoIds));
-        }
-        if (notifSettings.zaps !== false) {
-            fetchPromises.push(fetchNotificationEvents({ kinds: [9735], '#e': videoIds }, videoIds, true));
-        }
-
-        const results = await Promise.all(fetchPromises);
-
-        // Count notifications newer than last viewed time
-        const allNotifications = results.flat();
-        const unreadCount = allNotifications.filter(n => n.created_at > lastViewedTime).length;
-
-        updateNotificationBadge(unreadCount);
-    } catch (error) {
-        console.error('Failed to check notifications in background:', error);
-    }
-}
 
 // Helper to fetch notification events
-async function fetchNotificationEvents(filter, videoIds, isZap = false) {
-    const events = [];
-    await new Promise((resolve) => {
-        queryEvents(filter, (event) => {
-            const videoId = event.tags.find(t => t[0] === 'e')?.[1];
-            if (videoId && videoIds.includes(videoId)) {
-                if (isZap) {
-                    const zapperTag = event.tags.find(t => t[0] === 'P');
-                    if (zapperTag && zapperTag[1] !== currentUser.pubkey) {
-                        events.push(event);
-                    }
-                } else if (event.pubkey !== currentUser.pubkey) {
-                    events.push(event);
-                }
-            }
-        }, resolve);
-    });
-    return events;
-}
 
 // Update notification badge
-function updateNotificationBadge(count) {
-    const badge = document.getElementById('notificationBadge');
-    if (!badge) return;
-
-    if (count > 0) {
-        badge.textContent = count > 99 ? '99+' : count.toString();
-        badge.style.display = 'flex';
-    } else {
-        badge.style.display = 'none';
-    }
-}
 
 // Mark notifications as viewed
-function markNotificationsViewed() {
-    const timestamp = Math.floor(Date.now() / 1000);
-    localStorage.setItem(STORAGE_KEYS.lastNotificationView, timestamp.toString());
-    updateNotificationBadge(0);
-
-    // The last-seen marker is per device on purpose: syncing it would clear the
-    // badge on another device before the user has seen those notifications.
-    if (userSettings) {
-        userSettings.lastNotificationView = timestamp;
-    }
-}
 
 // Function to load liked videos
 async function loadLikedVideos() {
@@ -6077,7 +5589,7 @@ async function loadLikedVideos() {
         }
     }
 
-    currentView = 'liked';
+    setCurrentView('liked');
 
     const mainContent = document.getElementById('mainContent');
     const cardsPerRow = getCardsPerRow();
@@ -7980,7 +7492,7 @@ function setupStickySidebar() {
 // Function to load watch history page
 // Progressive watch history loading - renders videos as they arrive
 async function loadWatchHistory() {
-    currentView = 'history';
+    setCurrentView('history');
 
     const mainContent = document.getElementById('mainContent');
     const cardsPerRow = getCardsPerRow();
@@ -8407,784 +7919,6 @@ function confirmClearHistory() {
 }
 
 // Static pages
-function loadAboutPage() {
-    currentView = 'about';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('about.title')}</h1>
-
-            <section class="static-section">
-                <h2>${t('about.whatIs')}</h2>
-                <p>${t('about.whatIsDesc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('about.whyNostr')}</h2>
-                <p>${t('about.whyNostrDesc')}</p>
-                <ul>
-                    <li><strong>${t('about.benefit1')}</strong> ${t('about.benefit1Desc')}</li>
-                    <li><strong>${t('about.benefit2')}</strong> ${t('about.benefit2Desc')}</li>
-                    <li><strong>${t('about.benefit3')}</strong> ${t('about.benefit3Desc')}</li>
-                    <li><strong>${t('about.benefit4')}</strong> ${t('about.benefit4Desc')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('about.howItWorks')}</h2>
-                <p>${t('about.howItWorksDesc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('about.features')}</h2>
-                <ul>
-                    <li>${t('about.feature1')}</li>
-                    <li>${t('about.feature2')}</li>
-                    <li>${t('about.feature3')}</li>
-                    <li>${t('about.feature4')}</li>
-                    <li>${t('about.feature5')}</li>
-                    <li>${t('about.feature6')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('about.openSource')}</h2>
-                <p>${t('about.openSourceDesc')}</p>
-                <p><a href="https://github.com/Spl0itable/plebs-app" target="_blank" rel="noopener" class="accent-link">${t('about.githubRepo')}</a></p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('about.builtBy')}</h2>
-                <p>${t('about.builtByDesc')}</p>
-            </section>
-        </div>
-    `;
-}
-
-function loadContactPage() {
-    currentView = 'contact';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('contact.title')}</h1>
-
-            <section class="static-section">
-                <h2>${t('contact.getInTouch')}</h2>
-                <p>${t('contact.getInTouchDesc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('contact.github')}</h2>
-                <p>${t('contact.githubDesc')}</p>
-                <p><a href="https://github.com/Spl0itable/plebs-app/issues" target="_blank" rel="noopener" class="accent-link">${t('contact.githubIssues')}</a></p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('contact.company')}</h2>
-                <p>${t('contact.companyDesc')}</p>
-                <p><a href="https://nostrservices.com" target="_blank" rel="noopener" class="accent-link">nostrservices.com</a></p>
-            </section>
-        </div>
-    `;
-}
-
-function loadTermsPage() {
-    currentView = 'terms';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('terms.title')}</h1>
-            <p class="last-updated">${t('terms.lastUpdated')}</p>
-
-            <section class="static-section">
-                <h2>${t('terms.section1Title')}</h2>
-                <p>${t('terms.section1Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section2Title')}</h2>
-                <p>${t('terms.section2Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section3Title')}</h2>
-                <p>${t('terms.section3Desc')}</p>
-                <ul>
-                    <li>${t('terms.section3Item1')}</li>
-                    <li>${t('terms.section3Item2')}</li>
-                    <li>${t('terms.section3Item3')}</li>
-                    <li>${t('terms.section3Item4')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section4Title')}</h2>
-                <p>${t('terms.section4Desc')}</p>
-                <ul>
-                    <li>${t('terms.section4Item1')}</li>
-                    <li>${t('terms.section4Item2')}</li>
-                    <li>${t('terms.section4Item3')}</li>
-                    <li>${t('terms.section4Item4')}</li>
-                </ul>
-                <p>${t('terms.section4Note')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section5Title')}</h2>
-                <p>${t('terms.section5Desc')}</p>
-                <ul>
-                    <li>${t('terms.section5Item1')}</li>
-                    <li>${t('terms.section5Item2')}</li>
-                    <li>${t('terms.section5Item3')}</li>
-                    <li>${t('terms.section5Item4')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section6Title')}</h2>
-                <p>${t('terms.section6Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section7Title')}</h2>
-                <p>${t('terms.section7Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section8Title')}</h2>
-                <p>${t('terms.section8Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('terms.section9Title')}</h2>
-                <p>${t('terms.section9Desc')}</p>
-            </section>
-        </div>
-    `;
-}
-
-function loadPrivacyPage() {
-    currentView = 'privacy';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('privacy.title')}</h1>
-            <p class="last-updated">${t('privacy.lastUpdated')}</p>
-
-            <section class="static-section">
-                <h2>${t('privacy.section1Title')}</h2>
-                <p>${t('privacy.section1Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section2Title')}</h2>
-                <p>${t('privacy.section2Desc')}</p>
-                <ul>
-                    <li>${t('privacy.section2Item1')}</li>
-                    <li>${t('privacy.section2Item2')}</li>
-                    <li>${t('privacy.section2Item3')}</li>
-                    <li>${t('privacy.section2Item4')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section3Title')}</h2>
-                <p><strong>${t('privacy.section3LocalTitle')}</strong></p>
-                <ul>
-                    <li>${t('privacy.section3LocalItem1')}</li>
-                    <li>${t('privacy.section3LocalItem2')}</li>
-                    <li>${t('privacy.section3LocalItem3')}</li>
-                    <li>${t('privacy.section3LocalItem4')}</li>
-                </ul>
-                <p><strong>${t('privacy.section3CollectTitle')}</strong></p>
-                <ul>
-                    <li>${t('privacy.section3CollectItem1')}</li>
-                    <li>${t('privacy.section3CollectItem2')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section4Title')}</h2>
-                <p>${t('privacy.section4Desc')}</p>
-                <ul>
-                    <li>${t('privacy.section4Item1')}</li>
-                    <li>${t('privacy.section4Item2')}</li>
-                    <li>${t('privacy.section4Item3')}</li>
-                    <li>${t('privacy.section4Item4')}</li>
-                    <li>${t('privacy.section4Item5')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section5Title')}</h2>
-                <p>${t('privacy.section5Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section6Title')}</h2>
-                <p>${t('privacy.section6Desc')}</p>
-                <ul>
-                    <li>${t('privacy.section6Item1')}</li>
-                    <li>${t('privacy.section6Item2')}</li>
-                    <li>${t('privacy.section6Item3')}</li>
-                </ul>
-                <p>${t('privacy.section6Note')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section7Title')}</h2>
-                <p>${t('privacy.section7Desc')}</p>
-                <ul>
-                    <li>${t('privacy.section7Item1')}</li>
-                    <li>${t('privacy.section7Item2')}</li>
-                    <li>${t('privacy.section7Item3')}</li>
-                    <li>${t('privacy.section7Item4')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section8Title')}</h2>
-                <p>${t('privacy.section8Desc')}</p>
-                <ul>
-                    <li>${t('privacy.section8Item1')}</li>
-                    <li>${t('privacy.section8Item2')}</li>
-                    <li>${t('privacy.section8Item3')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section9Title')}</h2>
-                <p>${t('privacy.section9Desc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('privacy.section10Title')}</h2>
-                <p>${t('privacy.section10Desc')}</p>
-            </section>
-        </div>
-    `;
-}
-
-function loadFaqPage() {
-    currentView = 'faq';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('faq.title')}</h1>
-
-            <div class="faq-category">
-                <h2>${t('faq.aboutPlebs')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q1')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a1')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q2')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a2')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q3')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a3')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.nostrProtocol')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q4')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a4')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q5')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a5Title')}
-                                <ul>
-                                    <li><strong>${t('faq.a5Item1')}</strong> ${t('faq.a5Item1Desc')}</li>
-                                    <li><strong>${t('faq.a5Item2')}</strong> ${t('faq.a5Item2Desc')}</li>
-                                    <li><strong>${t('faq.a5Item3')}</strong> ${t('faq.a5Item3Desc')}</li>
-                                    <li><strong>${t('faq.a5Item4')}</strong> ${t('faq.a5Item4Desc')}</li>
-                                </ul>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q6')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a6')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q7')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a7')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q8')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a8')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.videoStorage')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q9')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a9')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q10')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a10')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q11')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a11')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q12')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a12')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.featuresUsage')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q13')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a13Title')}
-                                <ul>
-                                    <li><strong>${t('faq.a13Item1')}</strong> ${t('faq.a13Item1Desc')}</li>
-                                    <li><strong>${t('faq.a13Item2')}</strong> ${t('faq.a13Item2Desc')}</li>
-                                    <li><strong>${t('faq.a13Item3')}</strong> ${t('faq.a13Item3Desc')}</li>
-                                </ul>
-                                ${t('faq.a13Note')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q14')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a14')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q15')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a15Title')}
-                                <ul>
-                                    <li>${t('faq.a15Item1')}</li>
-                                    <li>${t('faq.a15Item2')}</li>
-                                    <li>${t('faq.a15Item3')}</li>
-                                    <li>${t('faq.a15Item4')}</li>
-                                    <li>${t('faq.a15Item5')}</li>
-                                </ul>
-                                ${t('faq.a15Note')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            What is NSFW content and how do I access it?
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                NSFW (Not Safe For Work) content is adult material that is hidden by default. To view NSFW content, go to Settings and enable the NSFW toggle. When uploading adult content, always tag it as NSFW so others can filter appropriately.
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            How does the recommendation system work?
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                Plebs shows recommendations based on what's popular, recent content, and content from creators you follow. There's no algorithmic manipulation trying to maximize your engagement or show you controversial content. What you see is based on transparent metrics like views, likes, and zaps.
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            Can I watch live streams?
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                Yes! Plebs supports live streaming via Nostr. You can watch live streams from the Live section in the sidebar. Live streams include real-time chat and zapping capabilities. To go live yourself, you'll need streaming software that supports Nostr.
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.selfModeration')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q16')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a16')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q17')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a17Intro')}
-                                <ul>
-                                    <li><strong>${t('faq.a17Pack1')}</strong> ${t('faq.a17Pack1Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack2')}</strong> ${t('faq.a17Pack2Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack3')}</strong> ${t('faq.a17Pack3Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack4')}</strong> ${t('faq.a17Pack4Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack5')}</strong> ${t('faq.a17Pack5Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack6')}</strong> ${t('faq.a17Pack6Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack7')}</strong> ${t('faq.a17Pack7Desc')}</li>
-                                    <li><strong>${t('faq.a17Pack8')}</strong> ${t('faq.a17Pack8Desc')}</li>
-                                </ul>
-                                ${t('faq.a17Note')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q18')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a18')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q19')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a19')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q20')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a20')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q21')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a21')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.privacySecurity')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q22')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a22')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q23')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a23')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q24')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a24')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="faq-category">
-                <h2>${t('faq.troubleshooting')}</h2>
-                <div class="faq-accordion">
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q25')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a25Intro')}
-                                <ul>
-                                    <li>${t('faq.a25Item1')}</li>
-                                    <li>${t('faq.a25Item2')}</li>
-                                    <li>${t('faq.a25Item3')}</li>
-                                    <li>${t('faq.a25Item4')}</li>
-                                    <li>${t('faq.a25Item5')}</li>
-                                </ul>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q26')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a26')}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="faq-item">
-                        <button class="faq-question" onclick="toggleFaqItem(this)">
-                            ${t('faq.q27')}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                        </button>
-                        <div class="faq-answer">
-                            <div class="faq-answer-content">
-                                ${t('faq.a27')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-function toggleFaqItem(button) {
-    const faqItem = button.parentElement;
-    const wasActive = faqItem.classList.contains('active');
-
-    // Close all other FAQ items in the same accordion
-    const accordion = faqItem.closest('.faq-accordion');
-    accordion.querySelectorAll('.faq-item').forEach(item => {
-        item.classList.remove('active');
-    });
-
-    // Toggle the clicked item
-    if (!wasActive) {
-        faqItem.classList.add('active');
-    }
-}
-
-function loadDmcaPage() {
-    currentView = 'dmca';
-    const mainContent = document.getElementById('mainContent');
-    mainContent.innerHTML = `
-        <div class="static-page">
-            <h1>${t('dmca.title')}</h1>
-            <p class="last-updated">${t('dmca.lastUpdated')}</p>
-
-            <section class="static-section">
-                <h2>${t('dmca.architectureTitle')}</h2>
-                <p>${t('dmca.architectureDesc')}</p>
-                <ul>
-                    <li><strong>${t('dmca.architectureItem1')}</strong> ${t('dmca.architectureItem1Desc')}</li>
-                    <li>${t('dmca.architectureItem2')}</li>
-                    <li>${t('dmca.architectureItem3')}</li>
-                    <li>${t('dmca.architectureItem4')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.filingTitle')}</h2>
-                <p>${t('dmca.filingDesc')}</p>
-
-                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem; color: var(--text-primary);">${t('dmca.forVideoTitle')}</h3>
-                <p>${t('dmca.forVideoDesc')}</p>
-                <ul>
-                    <li>${t('dmca.forVideoItem1')}</li>
-                    <li>${t('dmca.forVideoItem2')}</li>
-                    <li>${t('dmca.forVideoItem3')}</li>
-                </ul>
-
-                <h3 style="margin-top: 1rem; margin-bottom: 0.5rem; color: var(--text-primary);">${t('dmca.forMetadataTitle')}</h3>
-                <p>${t('dmca.forMetadataDesc')}</p>
-                <ul>
-                    <li>${t('dmca.forMetadataItem1')}</li>
-                    <li>${t('dmca.forMetadataItem2')}</li>
-                    <li>${t('dmca.forMetadataItem3')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.whatWeCanDoTitle')}</h2>
-                <p>${t('dmca.whatWeCanDoDesc')}</p>
-                <ul>
-                    <li>${t('dmca.whatWeCanDoItem1')}</li>
-                    <li>${t('dmca.whatWeCanDoItem2')}</li>
-                    <li>${t('dmca.whatWeCanDoItem3')}</li>
-                </ul>
-                <p>${t('dmca.toRequestAssistance')}</p>
-                <ul>
-                    <li>${t('dmca.assistanceItem1')}</li>
-                    <li>${t('dmca.assistanceItem2')}</li>
-                    <li>${t('dmca.assistanceItem3')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.blossomOperatorsTitle')}</h2>
-                <p>${t('dmca.blossomOperatorsDesc')}</p>
-                <p><a href="https://github.com/hzrd149/blossom" target="_blank" rel="noopener" class="accent-link">${t('dmca.blossomOperatorsLink')}</a></p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.considerationsTitle')}</h2>
-                <ul>
-                    <li><strong>${t('dmca.considerationsItem1')}</strong> ${t('dmca.considerationsItem1Desc')}</li>
-                    <li><strong>${t('dmca.considerationsItem2')}</strong> ${t('dmca.considerationsItem2Desc')}</li>
-                    <li><strong>${t('dmca.considerationsItem3')}</strong> ${t('dmca.considerationsItem3Desc')}</li>
-                    <li><strong>${t('dmca.considerationsItem4')}</strong> ${t('dmca.considerationsItem4Desc')}</li>
-                </ul>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.counterNotificationTitle')}</h2>
-                <p>${t('dmca.counterNotificationDesc')}</p>
-            </section>
-
-            <section class="static-section">
-                <h2>${t('dmca.contactTitle')}</h2>
-                <p>${t('dmca.contactDesc')} <a href="#/contact" class="accent-link">${t('dmca.contactLink')}</a></p>
-            </section>
-        </div>
-    `;
-}
 
 // Admin page - only accessible by admin pubkey
 async function loadAdminPage() {
@@ -9200,7 +7934,7 @@ async function loadAdminPage() {
         return;
     }
 
-    currentView = 'admin';
+    setCurrentView('admin');
     const mainContent = document.getElementById('mainContent');
     mainContent.innerHTML = `
         <div class="admin-page">
@@ -13672,7 +12406,7 @@ async function expandSection(sectionType, index = 0) {
 
 // Load home feed with grid-based sections
 async function loadHomeFeed() {
-    currentView = 'home';
+    setCurrentView('home');
 
     // Reset caches and expanded state for fresh load
     cachedTrendingVideos = [];
@@ -14930,7 +13664,7 @@ async function loadFollowing() {
         }
     }
 
-    currentView = 'following';
+    setCurrentView('following');
 
     const mainContent = document.getElementById('mainContent');
     mainContent.innerHTML = '<div class="spinner"></div>';
@@ -15631,7 +14365,7 @@ async function loadMyVideos() {
         }
     }
 
-    currentView = 'my-videos';
+    setCurrentView('my-videos');
 
     // Include all video kinds (kind 1 legacy, NIP-71 addressable, and NIP-71 legacy)
     const filter = {
@@ -16246,7 +14980,7 @@ async function loadAnalytics(periodDays = 30) {
         }
     }
 
-    currentView = 'analytics';
+    setCurrentView('analytics');
     const mainContent = document.getElementById('mainContent');
 
     // Show loading state
@@ -17987,7 +16721,7 @@ async function saveCurrentAsDraft() {
 // Load videos by tag with streaming
 async function loadTag(tag) {
     const normalizedTag = tag.toLowerCase();
-    currentView = `tag-${normalizedTag}`;
+    setCurrentView(`tag-${normalizedTag}`);
 
     const displayTag = normalizedTag.charAt(0).toUpperCase() + normalizedTag.slice(1);
 
@@ -19219,7 +17953,7 @@ async function handleFollow(pubkey, isCurrentlyFollowing) {
 async function fetchMuteList() {
     if (!currentUser) {
         mutedUsersCache.clear();
-        muteListLoaded = false;
+        setMuteListLoaded(false);
         return;
     }
 
@@ -19237,7 +17971,7 @@ async function fetchMuteList() {
         }, resolve);
     });
 
-    muteListLoaded = true;
+    setMuteListLoaded(true);
 
     // The list can arrive after feeds have already rendered — clear those cards
     if (mutedUsersCache.size > 0) {
@@ -19282,20 +18016,10 @@ function filterMutedChatMessages() {
 }
 
 // Check if a user is muted
-function isUserMuted(pubkey) {
-    if (!currentUser || !muteListLoaded) return false;
-    return mutedUsersCache.has(pubkey);
-}
 
 // Check if muted content should be shown (temporarily unhidden)
-function shouldShowMutedContent(pubkey) {
-    return sessionUnhiddenMutedUsers.has(pubkey);
-}
 
 // Temporarily unhide a muted user's content for this session
-function unhideMutedUser(pubkey) {
-    sessionUnhiddenMutedUsers.add(pubkey);
-}
 
 // Handle mute from live chat (wrapper to provide feedback)
 async function handleChatMute(pubkey) {
@@ -19725,7 +18449,7 @@ async function handleMute(pubkey, isCurrentlyMuted) {
 async function fetchUserFollows() {
     if (!currentUser) {
         userFollowsCache.clear();
-        userFollowsLoaded = false;
+        setUserFollowsLoaded(false);
         return;
     }
 
@@ -19743,7 +18467,7 @@ async function fetchUserFollows() {
         }, resolve);
     });
 
-    userFollowsLoaded = true;
+    setUserFollowsLoaded(true);
 }
 
 // Fetch reports for a specific event (video/comment)
@@ -20067,7 +18791,7 @@ function handleUnhideMutedContent(pubkey, type, eventId = null) {
 
 // Load user profile page
 async function loadProfile(pubkey) {
-    currentView = `profile-${pubkey}`;
+    setCurrentView(`profile-${pubkey}`);
 
     const mainContent = document.getElementById('mainContent');
     mainContent.innerHTML = '<div class="spinner"></div>';
@@ -20604,7 +19328,7 @@ async function searchVideos() {
 
 async function performSearch(query) {
     const decodedQuery = decodeURIComponent(query).toLowerCase();
-    currentView = `search-${decodedQuery}`;
+    setCurrentView(`search-${decodedQuery}`);
 
     const mainContent = document.getElementById('mainContent');
     const cardsPerRow = getCardsPerRow();
@@ -26373,7 +25097,7 @@ function isLiveStreamEnded(liveData) {
 
 // ===== Live Stream Page =====
 async function playLiveStream(eventId, skipNSFWCheck = false, skipRatioedCheck = false) {
-    currentView = 'live';
+    setCurrentView('live');
     const mainContent = document.getElementById('mainContent');
     mainContent.innerHTML = '<div class="spinner"></div>';
 
@@ -28332,7 +27056,7 @@ function updateStreamEndedUI(eventId, liveData) {
 
 // ===== Live Feed Page =====
 async function loadLiveFeed() {
-    currentView = 'live';
+    setCurrentView('live');
     const mainContent = document.getElementById('mainContent');
 
     mainContent.innerHTML = `
@@ -29389,6 +28113,490 @@ function renderChatMessage(event, container) {
     container.appendChild(div);
 }
 
+async function loadNotifications() {
+    if (!currentUser) {
+        if (!await ensureLoggedIn()) {
+            return;
+        }
+    }
+
+    const modal = document.getElementById("notificationsModal");
+    const list = document.getElementById("notificationsList");
+    list.innerHTML = '<div class="spinner"></div>';
+    modal.classList.add("active");
+
+    // Mark notifications as viewed when modal is opened
+    markNotificationsViewed();
+
+    try {
+        const userVideosFilter = {
+            kinds: ALL_VIDEO_KINDS,
+            authors: [currentUser.pubkey]
+        };
+
+        const userVideos = await fetchEvents(userVideosFilter);
+        const videoIds = userVideos.map(e => e.id);
+
+        if (videoIds.length === 0) {
+            list.innerHTML = `<p style="text-align: center; color: var(--text-secondary);">${t('empty.noVideosToMonitor')}</p>`;
+            return;
+        }
+
+        // Fetch reactions
+        const reactions = [];
+        const reactionFilter = {
+            kinds: [7],
+            '#e': videoIds
+        };
+
+        const reactionAuthors = new Set();
+
+        await new Promise((resolve) => {
+            queryEvents(reactionFilter, (reactionEvent) => {
+                const videoId = reactionEvent.tags.find(t => t[0] === 'e')?.[1];
+                if (
+                    videoId &&
+                    videoIds.includes(videoId) &&
+                    reactionEvent.pubkey !== currentUser.pubkey
+                ) {
+                    reactions.push(reactionEvent);
+                    // Collect reaction authors for validation
+                    reactionAuthors.add(reactionEvent.pubkey);
+                }
+            }, resolve);
+        });
+
+        // Validate reaction authors
+        const validatedAuthors = new Set();
+
+        if (reactionAuthors.size > 0) {
+            const profileFilter = {
+                kinds: [0],
+                authors: Array.from(reactionAuthors)
+            };
+
+            await new Promise((resolve) => {
+                queryEvents(profileFilter, async (profileEvent) => {
+                    try {
+                        const profile = JSON.parse(profileEvent.content);
+                        profileCache.set(profileEvent.pubkey, profile);
+
+                        if (profile.nip05) {
+                            const isValid = await validateNip05(profile.nip05, profileEvent.pubkey);
+                            if (isValid) {
+                                validatedAuthors.add(profileEvent.pubkey);
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Failed to parse profile:', e);
+                    }
+                }, resolve);
+            });
+        }
+
+        // Filter reactions to only include validated authors
+        const validReactions = reactions.filter(r => validatedAuthors.has(r.pubkey));
+
+        // Fetch replies
+        const replies = [];
+        const repliesFilter = {
+            kinds: [1],
+            '#e': videoIds
+        };
+
+        await new Promise((resolve) => {
+            queryEvents(repliesFilter, (event) => {
+                const videoId = event.tags.find(t => t[0] === 'e')?.[1];
+                if (
+                    videoId &&
+                    videoIds.includes(videoId) &&
+                    event.pubkey !== currentUser.pubkey
+                ) {
+                    replies.push(event);
+                }
+            }, resolve);
+        });
+
+        // Fetch zaps
+        const zaps = [];
+        const zapsFilter = {
+            kinds: [9735], // Zap receipts
+            '#e': videoIds
+        };
+
+        await new Promise((resolve) => {
+            queryEvents(zapsFilter, (zapEvent) => {
+                const videoId = zapEvent.tags.find(t => t[0] === 'e')?.[1];
+                if (videoId && videoIds.includes(videoId)) {
+                    // Extract zapper pubkey from the 'P' tag (uppercase P for zap receipts)
+                    const zapperTag = zapEvent.tags.find(t => t[0] === 'P');
+                    if (zapperTag && zapperTag[1] !== currentUser.pubkey) {
+                        zaps.push(zapEvent);
+                    }
+                }
+            }, resolve);
+        });
+
+        // Fetch live chat mentions (kind 1311 messages that mention the current user)
+        const chatMentions = [];
+        const myProfile = profileCache.get(currentUser.pubkey);
+        const myName = myProfile?.name || myProfile?.display_name || '';
+
+        // First, fetch user's live streams to build 'a' tags
+        const userStreamsFilter = {
+            kinds: [NIP53_LIVE_EVENT_KIND],
+            authors: [currentUser.pubkey]
+        };
+        const userStreams = await fetchEvents(userStreamsFilter);
+
+        // Build 'a' tags for user's streams and map them to event IDs
+        const streamATags = [];
+        const aTagToEventId = new Map();
+        for (const stream of userStreams) {
+            const liveData = parseLiveEvent(stream);
+            if (liveData && liveData.dTag) {
+                const aTagValue = `${NIP53_LIVE_EVENT_KIND}:${stream.pubkey}:${liveData.dTag}`;
+                streamATags.push(aTagValue);
+                aTagToEventId.set(aTagValue, stream.id);
+                allEvents.set(stream.id, stream);
+            }
+        }
+
+        if (myName && streamATags.length > 0) {
+            const chatMentionFilter = {
+                kinds: [NIP53_LIVE_CHAT_KIND],
+                '#a': streamATags,
+                limit: 200,
+                since: Math.floor(Date.now() / 1000) - (30 * 24 * 60 * 60) // Last 30 days
+            };
+
+            await new Promise((resolve) => {
+                queryEvents(chatMentionFilter, (chatEvent) => {
+                    // Check if the message mentions the current user
+                    if (chatEvent.pubkey !== currentUser.pubkey) {
+                        const mentionPattern = new RegExp(`@${myName.replace(/[.*+?^${}()|[\]\\]/g, '\\// Domain modules sign through js/nostr/signer.js; install the real signer.')}\\b`, 'i');
+                        if (mentionPattern.test(chatEvent.content)) {
+                            // Attach the stream event ID for easy lookup later
+                            const aTag = chatEvent.tags?.find(t => t[0] === 'a')?.[1];
+                            if (aTag) {
+                                chatEvent._streamEventId = aTagToEventId.get(aTag);
+                            }
+                            chatMentions.push(chatEvent);
+                        }
+                    }
+                }, resolve);
+            });
+        }
+
+        // Combine and sort all notifications (using filtered reactions)
+        const notifications = [...validReactions, ...replies, ...zaps, ...chatMentions].sort((a, b) => b.created_at - a.created_at);
+
+        if (notifications.length === 0) {
+            list.innerHTML = `<p style="text-align: center; color: var(--text-secondary);">${t('empty.noRecentActivity')}</p>`;
+            return;
+        }
+
+        // Fetch profiles for all notification authors (already have profiles for reactions)
+        const uniquePubkeys = [...new Set([
+            ...notifications.filter(n => n.kind === 1).map(n => n.pubkey), // replies
+            ...notifications.filter(n => n.kind === NIP53_LIVE_CHAT_KIND).map(n => n.pubkey), // chat mentions
+            ...notifications.filter(n => n.kind === 9735).map(n => {
+                const zapperTag = n.tags.find(t => t[0] === 'P');
+                return zapperTag ? zapperTag[1] : null;
+            }).filter(Boolean)
+        ])];
+
+        const profilePromises = uniquePubkeys.map(pubkey => fetchUserProfile(pubkey));
+        await Promise.all(profilePromises);
+
+        list.innerHTML = '';
+
+        // Get notification settings
+        const notifSettings = userSettings.notifications || {};
+
+        notifications.forEach(event => {
+            const isReaction = event.kind === 7;
+            const isReply = event.kind === 1;
+            const isZap = event.kind === 9735;
+            const isChatMention = event.kind === NIP53_LIVE_CHAT_KIND;
+
+            // Skip based on notification settings
+            if (isReaction && notifSettings.reactions === false) return;
+            if (isReply && notifSettings.replies === false) return;
+            if (isZap && notifSettings.zaps === false) return;
+            if (isChatMention && notifSettings.chatMentions === false) return;
+
+            // Get the pubkey of the person who triggered the notification
+            let notificationPubkey;
+            if (isZap) {
+                const zapperTag = event.tags.find(t => t[0] === 'P');
+                notificationPubkey = zapperTag ? zapperTag[1] : '';
+            } else {
+                notificationPubkey = event.pubkey;
+            }
+
+            // Skip notifications from muted users
+            if (isUserMuted(notificationPubkey)) return;
+
+            // For chat mentions, get the stream info from the attached event ID
+            let videoId, videoTitle, streamEventId;
+            if (isChatMention) {
+                // Use the stream event ID we attached during fetch
+                streamEventId = event._streamEventId;
+                // Try to get the stream title
+                const streamEvent = streamEventId ? allEvents.get(streamEventId) : null;
+                if (streamEvent) {
+                    const liveData = parseLiveEvent(streamEvent);
+                    videoTitle = liveData?.title || 'Live Stream';
+                } else {
+                    videoTitle = 'Live Stream';
+                }
+            } else {
+                const originalVideoId = event.tags.find(t => t[0] === 'e')?.[1];
+                const video = userVideos.find(v => v.id === originalVideoId);
+                const parsedVideo = video ? parseVideoEvent(video) : null;
+                videoTitle = parsedVideo?.title || 'Unknown Video';
+
+                // For legacy kinds (1, 21, 22), find the NIP-71 addressable counterpart
+                videoId = originalVideoId;
+                if (video && (video.kind === 1 || video.kind === NIP71_VIDEO_KIND_LEGACY || video.kind === NIP71_SHORT_KIND_LEGACY)) {
+                    const dTag = video.tags?.find(t => t[0] === 'd')?.[1] ||
+                        video.tags?.find(t => t[0] === 'nip71-d')?.[1];
+                    if (dTag) {
+                        // Find the NIP-71 addressable counterpart with the same d-tag
+                        const nip71Video = userVideos.find(v =>
+                            (v.kind === NIP71_VIDEO_KIND || v.kind === NIP71_SHORT_KIND) &&
+                            v.tags?.find(t => t[0] === 'd')?.[1] === dTag
+                        );
+                        if (nip71Video) {
+                            videoId = nip71Video.id;
+                        }
+                    }
+                }
+            }
+
+            const profile = profileCache.get(notificationPubkey) || {};
+            const displayName = profile.name || profile.display_name || `User ${notificationPubkey.slice(0, 8)}`;
+            const avatarUrl = profile.picture || profile.avatar || '';
+            const nip05 = profile.nip05 || '';
+
+            let content;
+            if (isZap) {
+                // Extract amount from bolt11 tag
+                const bolt11Tag = event.tags.find(t => t[0] === 'bolt11');
+                const amount = bolt11Tag ? extractAmountFromBolt11(bolt11Tag[1]) : 0;
+                content = `Zapped: ${formatSats(amount)} sats ⚡`;
+            } else if (isChatMention) {
+                content = `Mentioned you: "${event.content.slice(0, 40)}${event.content.length > 40 ? '...' : ''}"`;
+            } else {
+                content = isReaction
+                    ? `Reacted: ${event.content}`
+                    : `Replied: "${event.content.slice(0, 40)}${event.content.length > 40 ? '...' : ''}"`;
+            }
+
+            const timestamp = formatTimestamp(event.created_at);
+
+            // Determine the link based on notification type
+            const linkHref = isChatMention && streamEventId
+                ? `#/live/${streamEventId}`
+                : `#/video/${videoId}`;
+
+            const item = document.createElement('div');
+            item.className = 'notification-item';
+            item.innerHTML = `
+                <div class="notification-content">
+                    <div class="notification-author">
+                        ${avatarUrl ? `
+                            <div class="notification-avatar">
+                                <img src="${avatarUrl}" alt="${displayName}">
+                            </div>
+                        ` : ''}
+                        <div>
+                            <div style="font-weight: 500;">${displayName}</div>
+                            ${nip05 ? `<div style="font-size: 0.75rem; color: var(--text-secondary);">${nip05}</div>` : ''}
+                            <div style="font-size: 0.875rem; color: var(--text-secondary);">${timestamp}</div>
+                        </div>
+                    </div>
+                    <div style="margin-top: 0.25rem; ${isZap ? 'color: #f7931a; font-weight: 500;' : ''}">${content}</div>
+                    <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.25rem;">on "${videoTitle || 'Live Stream'}"</div>
+                </div>
+                <a href="${linkHref}" onclick="hideNotificationsModal();" class="notification-link">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>
+                    </svg>
+                </a>
+            `;
+            list.appendChild(item);
+        });
+
+    } catch (error) {
+        console.error("Failed to load notifications:", error);
+        list.innerHTML = `<div class="error-message">${t('empty.failedLoadNotifications')}</div>`;
+    }
+}
+
+function hideNotificationsModal() {
+    document.getElementById("notificationsModal").classList.remove("active");
+    // Reset to notifications view when closing
+    const settingsPanel = document.getElementById('notificationSettingsPanel');
+    const notificationsList = document.getElementById('notificationsList');
+    const settingsBtn = document.querySelector('.notification-settings-btn');
+    const title = document.getElementById('notificationsModalTitle');
+    if (settingsPanel) settingsPanel.style.display = 'none';
+    if (notificationsList) notificationsList.style.display = 'flex';
+    if (settingsBtn) settingsBtn.classList.remove('active');
+    if (title) title.textContent = t('header.notifications');
+}
+
+function toggleNotificationSettings() {
+    const settingsPanel = document.getElementById('notificationSettingsPanel');
+    const notificationsList = document.getElementById('notificationsList');
+    const settingsBtn = document.querySelector('.notification-settings-btn');
+    const title = document.getElementById('notificationsModalTitle');
+
+    const showingSettings = settingsPanel.style.display === 'none';
+
+    if (showingSettings) {
+        // Show settings
+        settingsPanel.style.display = 'block';
+        notificationsList.style.display = 'none';
+        settingsBtn.classList.add('active');
+        title.textContent = t('settings.notificationSettings') || 'Notification Settings';
+        // Sync checkboxes with current settings
+        syncNotificationSettingsUI();
+    } else {
+        // Show notifications
+        settingsPanel.style.display = 'none';
+        notificationsList.style.display = 'flex';
+        settingsBtn.classList.remove('active');
+        title.textContent = t('header.notifications');
+    }
+}
+
+function syncNotificationSettingsUI() {
+    const settings = userSettings.notifications || {};
+    document.getElementById('notifReactions').checked = settings.reactions !== false;
+    document.getElementById('notifReplies').checked = settings.replies !== false;
+    document.getElementById('notifZaps').checked = settings.zaps !== false;
+    document.getElementById('notifChatMentions').checked = settings.chatMentions !== false;
+    document.getElementById('notifNewFollowers').checked = settings.newFollowers !== false;
+}
+
+async function updateNotificationSetting(setting, enabled) {
+    // Ensure notifications object exists
+    if (!userSettings.notifications) {
+        userSettings.notifications = {
+            reactions: true,
+            replies: true,
+            zaps: true,
+            chatMentions: true,
+            newFollowers: true
+        };
+    }
+
+    userSettings.notifications[setting] = enabled;
+
+    // Save locally, then to Nostr when sync is enabled
+    persistSettingsLocally(userSettings);
+
+    if (currentUser && userSettings.saveToNostr) {
+        saveSettingsToNostr().catch(err => console.error('Failed to sync notification settings to Nostr:', err));
+    } else {
+        setSettingsSyncState(currentUser ? 'disabled' : 'local');
+    }
+}
+
+async function checkNotificationsInBackground() {
+    if (!currentUser) return;
+
+    try {
+        const userVideosFilter = {
+            kinds: ALL_VIDEO_KINDS,
+            authors: [currentUser.pubkey]
+        };
+
+        const userVideos = await fetchEvents(userVideosFilter);
+        const videoIds = userVideos.map(e => e.id);
+
+        if (videoIds.length === 0) {
+            updateNotificationBadge(0);
+            return;
+        }
+
+        // Get last viewed time from userSettings (synced via Nostr) or fall back to localStorage
+        const lastViewedTime = userSettings?.lastNotificationView || parseInt(localStorage.getItem(STORAGE_KEYS.lastNotificationView) || '0', 10);
+
+        // Get notification settings
+        const notifSettings = userSettings.notifications || {};
+
+        // Fetch notification types based on settings
+        const fetchPromises = [];
+        if (notifSettings.reactions !== false) {
+            fetchPromises.push(fetchNotificationEvents({ kinds: [7], '#e': videoIds }, videoIds));
+        }
+        if (notifSettings.replies !== false) {
+            fetchPromises.push(fetchNotificationEvents({ kinds: [1], '#e': videoIds }, videoIds));
+        }
+        if (notifSettings.zaps !== false) {
+            fetchPromises.push(fetchNotificationEvents({ kinds: [9735], '#e': videoIds }, videoIds, true));
+        }
+
+        const results = await Promise.all(fetchPromises);
+
+        // Count notifications newer than last viewed time
+        const allNotifications = results.flat();
+        const unreadCount = allNotifications.filter(n => n.created_at > lastViewedTime).length;
+
+        updateNotificationBadge(unreadCount);
+    } catch (error) {
+        console.error('Failed to check notifications in background:', error);
+    }
+}
+
+async function fetchNotificationEvents(filter, videoIds, isZap = false) {
+    const events = [];
+    await new Promise((resolve) => {
+        queryEvents(filter, (event) => {
+            const videoId = event.tags.find(t => t[0] === 'e')?.[1];
+            if (videoId && videoIds.includes(videoId)) {
+                if (isZap) {
+                    const zapperTag = event.tags.find(t => t[0] === 'P');
+                    if (zapperTag && zapperTag[1] !== currentUser.pubkey) {
+                        events.push(event);
+                    }
+                } else if (event.pubkey !== currentUser.pubkey) {
+                    events.push(event);
+                }
+            }
+        }, resolve);
+    });
+    return events;
+}
+
+function updateNotificationBadge(count) {
+    const badge = document.getElementById('notificationBadge');
+    if (!badge) return;
+
+    if (count > 0) {
+        badge.textContent = count > 99 ? '99+' : count.toString();
+        badge.style.display = 'flex';
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+function markNotificationsViewed() {
+    const timestamp = Math.floor(Date.now() / 1000);
+    localStorage.setItem(STORAGE_KEYS.lastNotificationView, timestamp.toString());
+    updateNotificationBadge(0);
+
+    // The last-seen marker is per device on purpose: syncing it would clear the
+    // badge on another device before the user has seen those notifications.
+    if (userSettings) {
+        userSettings.lastNotificationView = timestamp;
+    }
+}
+
 // Domain modules sign through js/nostr/signer.js; install the real signer.
 setEventSigner(signEvent);
 
@@ -29606,7 +28814,7 @@ async function loadShortsImmersive() {
     }
 
     teardownShortsImmersive();
-    currentView = 'shorts';
+    setCurrentView('shorts');
     document.body.classList.add('shorts-immersive');
 
     const mainContent = document.getElementById('mainContent');

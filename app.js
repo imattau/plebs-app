@@ -37564,7 +37564,7 @@ function getStreamEmbed(streamUrl, status) {
     }
 
     if (streamUrl.includes('twitch.tv')) {
-        const channel = streamUrl.match(/twitch\.tv\/([^\/\?]+)/)?.[1];
+        const channel = streamUrl.match(/twitch\.tv\/([^/?]+)/)?.[1];
         if (channel) {
             return `<iframe src="https://player.twitch.tv/?channel=${channel}&parent=${window.location.hostname}" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
         }

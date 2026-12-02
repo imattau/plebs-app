@@ -3,7 +3,7 @@ import pluginJs from "@eslint/js";
 
 export default [
   {
-    ignores: ["node_modules/**", "dist/**", "dist-nsite/**", "vendor/**"],
+    ignores: ["node_modules/**", "dist/**", "dist-nsite/**", "vendor/**", "public/**", "test-results/**", "playwright-report/**"],
   },
   {
     languageOptions: { 
@@ -17,11 +17,23 @@ export default [
   },
   pluginJs.configs.recommended,
   {
-    files: ["tools/**/*.mjs"],
+    files: ["tools/**/*.mjs", "playwright.config.mjs"],
     languageOptions: {
       globals: {
         ...globals.node,
       },
+    },
+  },
+  {
+    // Legacy classic scripts predate these rules. They are reported as
+    // warnings so `npm run lint` stays a useful baseline while the code is
+    // split into modules.
+    files: ["app.js", "peertube.js", "nostr.js"],
+    rules: {
+        "no-dupe-keys": "warn",
+        "no-async-promise-executor": "warn",
+        "no-case-declarations": "warn",
+        "no-empty": "warn",
     },
   },
   {

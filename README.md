@@ -114,10 +114,10 @@ into `vendor/nostrify.js` so the site stays self-contained; regenerate it with
 
 `public/` mirrors the runtime assets so that static hosts (and the Shakespeare
 preview) pick up the stylesheet, scripts and images when only `index.html` is
-emitted. `styles.css`, `app.js`, `nostr.js` and `peertube.js` are symlinks — keep
-editing the files in the repository root. `public/images/` holds plain copies
-because build steps do not follow directory symlinks; refresh them if the artwork
-changes.
+emitted. `styles.css`, `app.js`, `nostr.js` and `peertube.js` are plain copies of
+the repository-root files — always edit the root file and let the build refresh
+the copy. `public/images/` follows the same rule: refresh the copies if the
+artwork changes.
 
 Prefer no local setup? [Edit this project with Shakespeare](https://shakespeare.diy/clone?url=nostr%3A%2F%2Fnpub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q%2Frelay.ngit.dev%2Fplebs-app)
 in the browser and chat your way to changes.

@@ -60,6 +60,9 @@ import {
 } from './js/core/state.js';
 import { publishEvent, queryEvents, subscribeEvents } from './js/nostr/client.js';
 import { generatePoW, validateEventPoW } from './js/nostr/pow.js';
+import { deleteDraft, getDraft, getDrafts, loadDraftsFromNostr, saveDraft, saveDraftToNostr } from './js/nostr/drafts.js';
+import { getCachedViewCount, loadVideoViews, loadViewsForVideos, recordVideoShare, setCachedViewCount } from './js/nostr/views.js';
+import { setEventSigner } from './js/nostr/signer.js';
 import {
     indexVideoLink, generateVideoDTag, isThumbnailOrientationValid, createNip71VideoEvent,
     createKind1VideoEvent, createLegacyNip71VideoEvent, isNip71ShortKind, isNip71Kind,
@@ -507,20 +510,8 @@ const liveStreamState = {
  // eventId -> Promise (track in-flight requests)
 
 // Helper to get cached view count (respects TTL)
-function getCachedViewCount(eventId) {
-    const cached = videoViewsCache.get(eventId);
-    if (!cached) return null;
-    if (Date.now() - cached.timestamp > VIEW_CACHE_TTL) {
-        videoViewsCache.delete(eventId);
-        return null;
-    }
-    return cached.count;
-}
 
 // Helper to set cached view count with timestamp
-function setCachedViewCount(eventId, count) {
-    videoViewsCache.set(eventId, { count, timestamp: Date.now() });
-}
 
 // Settings management
 
@@ -892,165 +883,18 @@ function getImageDimensions(file) {
 // NIP-78 Application Data kind for storing drafts
 
 // Save video draft to localStorage and optionally to Nostr (NIP-78)
-async function saveDraft(draftData, saveToNostr = false) {
-    const drafts = getDrafts();
-    const draftId = draftData.id || `draft-${Date.now()}`;
-
-    const draft = {
-        ...draftData,
-        id: draftId,
-        updatedAt: Date.now()
-    };
-
-    drafts[draftId] = draft;
-    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-
-    // Save to Nostr if user is logged in and saveToNostr is enabled
-    if (saveToNostr && currentUser) {
-        try {
-            await saveDraftToNostr(draft);
-        } catch (e) {
-            console.error('Failed to save draft to Nostr:', e);
-            // Don't fail - local save succeeded
-        }
-    }
-
-    return draftId;
-}
 
 // Save draft to Nostr using NIP-78 (kind 30078)
-async function saveDraftToNostr(draftData) {
-    if (!currentUser) {
-        throw new Error('Not logged in');
-    }
-
-    const dTag = `${DRAFT_APP_IDENTIFIER}/${draftData.id}`;
-
-    const event = {
-        kind: NIP78_APP_DATA_KIND,
-        tags: [
-            ['d', dTag],
-            ['t', 'video-draft'],
-            ['client', 'Plebs']
-        ],
-        content: JSON.stringify(draftData),
-        created_at: Math.floor(Date.now() / 1000)
-    };
-
-    const signedEvent = await signEvent(event);
-    const published = await publishEvent(signedEvent);
-
-    if (!published) {
-        throw new Error('Failed to publish draft to relays');
-    }
-
-    return signedEvent.id;
-}
 
 // Get all drafts from localStorage
-function getDrafts() {
-    try {
-        const draftsJson = localStorage.getItem(DRAFTS_STORAGE_KEY);
-        return draftsJson ? JSON.parse(draftsJson) : {};
-    } catch (e) {
-        console.error('Failed to load drafts:', e);
-        return {};
-    }
-}
 
 // Load drafts from Nostr (NIP-78) and merge with localStorage
-async function loadDraftsFromNostr() {
-    if (!currentUser) return {};
-
-    const filter = {
-        kinds: [NIP78_APP_DATA_KIND],
-        authors: [currentUser.pubkey],
-        '#t': ['video-draft']
-    };
-
-    const nostrDrafts = {};
-
-    return new Promise((resolve) => {
-        queryEvents(filter, (event) => {
-            try {
-                const draftData = JSON.parse(event.content);
-                const dTag = event.tags.find(t => t[0] === 'd')?.[1] || '';
-                const draftId = dTag.replace(`${DRAFT_APP_IDENTIFIER}/`, '');
-
-                if (draftId && draftData) {
-                    // Use event timestamp for ordering
-                    draftData.updatedAt = event.created_at * 1000;
-                    draftData.nostrEventId = event.id;
-                    nostrDrafts[draftId] = draftData;
-                }
-            } catch (e) {
-                console.error('Failed to parse draft from Nostr:', e);
-            }
-        }, () => {
-            // Merge with localStorage drafts
-            const localDrafts = getDrafts();
-            const mergedDrafts = { ...localDrafts };
-
-            for (const [draftId, nostrDraft] of Object.entries(nostrDrafts)) {
-                const localDraft = localDrafts[draftId];
-                // Use the more recent version
-                if (!localDraft || (nostrDraft.updatedAt > localDraft.updatedAt)) {
-                    mergedDrafts[draftId] = nostrDraft;
-                }
-            }
-
-            // Save merged drafts to localStorage
-            localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(mergedDrafts));
-
-            resolve(mergedDrafts);
-        });
-    });
-}
 
 // Get a single draft by ID
-function getDraft(draftId) {
-    const drafts = getDrafts();
-    return drafts[draftId] || null;
-}
 
 // Delete a draft from localStorage and optionally from Nostr
-async function deleteDraft(draftId, deleteFromNostr = false) {
-    const drafts = getDrafts();
-    const draft = drafts[draftId];
-
-    delete drafts[draftId];
-    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-
-    // Delete from Nostr by publishing a deletion event
-    if (deleteFromNostr && currentUser && draft?.nostrEventId) {
-        try {
-            await deleteDraftFromNostr(draftId, draft.nostrEventId);
-        } catch (e) {
-            console.error('Failed to delete draft from Nostr:', e);
-            // Don't fail - local delete succeeded
-        }
-    }
-}
 
 // Delete draft from Nostr using NIP-09 deletion
-async function deleteDraftFromNostr(draftId, nostrEventId) {
-    if (!currentUser) return;
-
-    const dTag = `${DRAFT_APP_IDENTIFIER}/${draftId}`;
-
-    const deleteEvent = {
-        kind: 5,
-        tags: [
-            ['e', nostrEventId],
-            ['a', `${NIP78_APP_DATA_KIND}:${currentUser.pubkey}:${dTag}`]
-        ],
-        content: 'Draft deleted',
-        created_at: Math.floor(Date.now() / 1000)
-    };
-
-    const signedEvent = await signEvent(deleteEvent);
-    await publishEvent(signedEvent);
-}
 
 // ===== VIEW TRACKING (NIP-78 kind 30078) =====
 // Track video views using NIP-78 application-specific data
@@ -1060,115 +904,8 @@ async function deleteDraftFromNostr(draftId, nostrEventId) {
 // Get canonical d-tag for a video event
 
 // Record a view for a video (works for both logged-in and anonymous users)
-async function recordVideoView(videoEventId) {
-    const event = allEvents.get(videoEventId);
-    if (!event) return;
-
-    const canonicalDTag = getVideoCanonicalDTag(videoEventId);
-    if (!canonicalDTag) return;
-
-    const now = Date.now();
-    const isLoggedIn = currentUser;
-
-    // Create view key for deduplication (different for logged-in vs anonymous)
-    const viewKey = isLoggedIn
-        ? `view_${canonicalDTag}_${currentUser.pubkey}`
-        : `anon_view_${canonicalDTag}`;
-
-    // Check if already viewed recently (within 24 hours)
-    const lastView = localStorage.getItem(viewKey);
-    if (lastView && (now - parseInt(lastView)) < 24 * 60 * 60 * 1000) {
-        return; // Already viewed recently
-    }
-
-    // Record view locally to prevent duplicate publishing
-    localStorage.setItem(viewKey, now.toString());
-
-    // Build view event
-    const viewEvent = {
-        kind: VIEW_EVENT_KIND,
-        tags: [
-            ['d', `${VIEW_TRACKING_APP_ID}/${canonicalDTag}`],
-            ['t', 'video-view'],
-            ['e', videoEventId],
-            ['p', event.pubkey],
-            ['client', 'Plebs']
-        ],
-        content: JSON.stringify({
-            viewedAt: Math.floor(now / 1000),
-            videoId: videoEventId,
-            videoDTag: canonicalDTag
-        }),
-        created_at: Math.floor(now / 1000)
-    };
-
-    try {
-        if (isLoggedIn) {
-            // Logged-in user: sign with their key
-            const signedEvent = await signEvent(viewEvent);
-            await publishEvent(signedEvent);
-        } else {
-            // Anonymous user: generate ephemeral keypair and sign
-            const sk = window.NostrTools.generateSecretKey();
-            const signedViewEvent = window.NostrTools.finalizeEvent(viewEvent, sk);
-
-            await publishEvent(signedViewEvent);
-        }
-    } catch (e) {
-        console.error('Failed to record view:', e);
-    }
-}
 
 // Record video share when share modal is opened
-async function recordVideoShare(videoEventId) {
-    const event = allEvents.get(videoEventId);
-    if (!event) return;
-
-    const canonicalDTag = getVideoCanonicalDTag(videoEventId);
-    if (!canonicalDTag) return;
-
-    // Only record shares for logged-in users
-    if (!currentUser) return;
-
-    const now = Date.now();
-
-    // Create share key for deduplication (once per 24 hours per video per user)
-    const shareKey = `share_${canonicalDTag}_${currentUser.pubkey}`;
-
-    // Check if already shared recently (within 24 hours)
-    const lastShare = localStorage.getItem(shareKey);
-    if (lastShare && (now - parseInt(lastShare)) < 24 * 60 * 60 * 1000) {
-        return; // Already shared recently
-    }
-
-    // Record share locally to prevent duplicate publishing
-    localStorage.setItem(shareKey, now.toString());
-
-    // Build share event
-    const shareEvent = {
-        kind: VIEW_EVENT_KIND,
-        tags: [
-            ['d', `${VIEW_TRACKING_APP_ID}/share/${canonicalDTag}`],
-            ['t', 'video-share'],
-            ['e', videoEventId],
-            ['p', event.pubkey],
-            ['client', 'Plebs']
-        ],
-        content: JSON.stringify({
-            sharedAt: Math.floor(now / 1000),
-            videoId: videoEventId,
-            videoDTag: canonicalDTag
-        }),
-        created_at: Math.floor(now / 1000)
-    };
-
-    try {
-        const signedEvent = await signEvent(shareEvent);
-        await publishEvent(signedEvent);
-    } catch (e) {
-        console.error('Failed to record share:', e);
-    }
-}
 
 // Record channel follow event for analytics tracking
 async function recordChannelFollow(channelPubkey) {
@@ -1234,241 +971,11 @@ async function recordChannelUnfollow(channelPubkey) {
 
 // Load aggregated view count for a video with pagination support
 // Handles relay limits by paginating through older events
-async function loadVideoViews(videoEventId) {
-    // Check TTL cache first
-    const cached = getCachedViewCount(videoEventId);
-    if (cached !== null) {
-        return cached;
-    }
-
-    // Check if there's already an in-flight request for this video
-    if (pendingViewRequests.has(videoEventId)) {
-        return pendingViewRequests.get(videoEventId);
-    }
-
-    // Create the actual fetch promise
-    const fetchPromise = (async () => {
-        try {
-            // Get all linked event IDs
-            const allLinkedIds = getAllLinkedEventIds(videoEventId);
-            const viewers = new Set(); // Track unique viewers from Nostr
-
-            // Pagination settings
-            const PAGE_SIZE = 500; // Request up to 500 at a time
-            const MAX_PAGES = 10; // Safety limit to prevent infinite loops
-            let until = undefined; // Start from most recent
-            let page = 0;
-            let hasMore = true;
-
-            while (hasMore && page < MAX_PAGES) {
-                const filter = {
-                    kinds: [VIEW_EVENT_KIND],
-                    '#e': allLinkedIds,
-                    '#t': ['video-view'],
-                    limit: PAGE_SIZE
-                };
-
-                if (until !== undefined) {
-                    filter.until = until;
-                }
-
-                const pageEvents = await new Promise((resolve) => {
-                    const events = [];
-                    queryEvents(filter, (event) => {
-                        events.push(event);
-                        viewers.add(event.pubkey);
-                    }, () => {
-                        resolve(events);
-                    });
-                });
-
-                // Check if we got a full page (might be more)
-                if (pageEvents.length >= PAGE_SIZE) {
-                    // Find oldest timestamp for next page
-                    const oldestTimestamp = Math.min(...pageEvents.map(e => e.created_at));
-                    until = oldestTimestamp - 1;
-                    page++;
-                } else {
-                    // Got less than a full page, we're done
-                    hasMore = false;
-                }
-            }
-
-            const viewCount = viewers.size;
-            // Cache for all linked IDs with TTL
-            allLinkedIds.forEach(id => setCachedViewCount(id, viewCount));
-            return viewCount;
-        } finally {
-            // Clean up pending request
-            pendingViewRequests.delete(videoEventId);
-        }
-    })();
-
-    // Store the pending request
-    pendingViewRequests.set(videoEventId, fetchPromise);
-    return fetchPromise;
-}
 
 // Batch load views for multiple videos and update UI
 // Uses pagination to handle relay limits
-async function loadViewsForVideos(videoIds, updateUI = false) {
-    const viewCounts = new Map();
-
-    // Check cache and pending requests first
-    const uncachedIds = [];
-    const pendingPromises = [];
-
-    videoIds.forEach(id => {
-        const cached = getCachedViewCount(id);
-        if (cached !== null) {
-            viewCounts.set(id, cached);
-        } else if (pendingViewRequests.has(id)) {
-            // Wait for existing in-flight request
-            pendingPromises.push(
-                pendingViewRequests.get(id).then(count => {
-                    viewCounts.set(id, count);
-                })
-            );
-        } else {
-            uncachedIds.push(id);
-        }
-    });
-
-    // Wait for any pending requests to complete first
-    if (pendingPromises.length > 0) {
-        await Promise.all(pendingPromises);
-    }
-
-    if (uncachedIds.length === 0) {
-        if (updateUI) updateViewCountsInUI(viewCounts);
-        return viewCounts;
-    }
-
-    // Expand uncached video IDs to include linked events
-    const primaryToLinked = new Map();
-    const linkedToPrimary = new Map();
-    const allLinkedIds = new Set();
-
-    // Create a shared promise that will resolve with all view counts
-    // This allows individual loadVideoViews calls to await this batch operation
-    let resolveBatchPromise;
-    const batchPromise = new Promise(resolve => {
-        resolveBatchPromise = resolve;
-    });
-
-    uncachedIds.forEach(id => {
-        const linkedIds = getAllLinkedEventIds(id);
-        primaryToLinked.set(id, linkedIds);
-        linkedIds.forEach(linkedId => {
-            linkedToPrimary.set(linkedId, id);
-            allLinkedIds.add(linkedId);
-        });
-        viewCounts.set(id, 0);
-        // Register pending request so individual calls wait for this batch
-        pendingViewRequests.set(id, batchPromise.then(() => getCachedViewCount(id) || 0));
-    });
-
-    const allIdsArray = Array.from(allLinkedIds);
-
-    // Batch fetch views with pagination support
-    const BATCH_SIZE = 50; // Video IDs per batch
-    const PAGE_SIZE = 500; // Events per page
-    const MAX_PAGES = 5; // Max pages per batch
-    const batches = [];
-    for (let i = 0; i < allIdsArray.length; i += BATCH_SIZE) {
-        batches.push(allIdsArray.slice(i, i + BATCH_SIZE));
-    }
-
-    const viewersByVideo = new Map();
-
-    try {
-        await Promise.all(batches.map(async (batch) => {
-            let until = undefined;
-            let page = 0;
-            let hasMore = true;
-
-            while (hasMore && page < MAX_PAGES) {
-                const filter = {
-                    kinds: [VIEW_EVENT_KIND],
-                    '#e': batch,
-                    '#t': ['video-view'],
-                    limit: PAGE_SIZE
-                };
-
-                if (until !== undefined) {
-                    filter.until = until;
-                }
-
-                const pageEvents = await new Promise((resolve) => {
-                    const events = [];
-                    queryEvents(filter, (event) => {
-                        events.push(event);
-                        const videoId = event.tags.find(t => t[0] === 'e')?.[1];
-                        if (videoId && allLinkedIds.has(videoId)) {
-                            const primaryId = linkedToPrimary.get(videoId);
-                            if (primaryId) {
-                                if (!viewersByVideo.has(primaryId)) {
-                                    viewersByVideo.set(primaryId, new Set());
-                                }
-                                viewersByVideo.get(primaryId).add(event.pubkey);
-                            }
-                        }
-                    }, () => resolve(events));
-                });
-
-                if (pageEvents.length >= PAGE_SIZE) {
-                    const oldestTimestamp = Math.min(...pageEvents.map(e => e.created_at));
-                    until = oldestTimestamp - 1;
-                    page++;
-                } else {
-                    hasMore = false;
-                }
-            }
-        }));
-
-        // Convert sets to counts and cache
-        uncachedIds.forEach(id => {
-            const viewers = viewersByVideo.get(id);
-            const count = viewers ? viewers.size : 0;
-
-            viewCounts.set(id, count);
-            setCachedViewCount(id, count);
-
-            // Also cache for all linked IDs
-            const linkedIds = primaryToLinked.get(id) || [id];
-            linkedIds.forEach(linkedId => setCachedViewCount(linkedId, count));
-        });
-    } catch (error) {
-        console.error('Error loading batch views:', error);
-        // Cache 0 views on error to prevent retries flooding
-        uncachedIds.forEach(id => {
-            viewCounts.set(id, 0);
-            setCachedViewCount(id, 0);
-        });
-    } finally {
-        // Always resolve batch promise and clean up pending requests
-        resolveBatchPromise();
-        uncachedIds.forEach(id => pendingViewRequests.delete(id));
-    }
-
-    if (updateUI) updateViewCountsInUI(viewCounts);
-    return viewCounts;
-}
 
 // Update view counts in the UI for rendered video cards
-function updateViewCountsInUI(viewCounts) {
-    viewCounts.forEach((count, eventId) => {
-        // Update video cards - always show view count, even if 0
-        document.querySelectorAll(`.video-views[data-event-id="${eventId}"]`).forEach(el => {
-            el.textContent = ` • ${formatViewCount(count)}`;
-        });
-        // Update video page view count
-        const pageViewEl = document.getElementById(`video-views-${eventId}`);
-        if (pageViewEl) {
-            pageViewEl.textContent = viewCountSuffix(count);
-        }
-    });
-}
 
 // Toast notification system
 
@@ -29881,6 +29388,9 @@ function renderChatMessage(event, container) {
     `;
     container.appendChild(div);
 }
+
+// Domain modules sign through js/nostr/signer.js; install the real signer.
+setEventSigner(signEvent);
 
 // Keep the encrypted settings payload in step with the UI language.
 i18nHooks.onLanguageChanged = (language) => {

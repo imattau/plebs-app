@@ -196,6 +196,22 @@
         };
     }
 
+    // Replaceable (kind 0/3/10000-19999) and addressable (30000-39999) events
+    // are stored per-address: only the newest version may be used.
+    function replaceableAddress(event) {
+        const kind = event?.kind;
+        if (typeof kind !== 'number') return null;
+
+        if (kind === 0 || kind === 3 || (kind >= 10000 && kind < 20000)) {
+            return `${kind}:${event.pubkey}`;
+        }
+        if (kind >= 30000 && kind < 40000) {
+            const dTag = Array.isArray(event.tags) ? event.tags.find(tag => tag[0] === 'd') : null;
+            return `${kind}:${event.pubkey}:${dTag?.[1] || ''}`;
+        }
+        return null;
+    }
+
     /**
      * Query relays and return the merged result.
      *
@@ -203,8 +219,10 @@
      *   queryEvents(filters, { timeout, relays })
      *   queryEvents(filters, onEvent, onComplete, { timeout, relays })
      *
-     * The callback form exists because the app grew up around a streaming
-     * callback API; new code should prefer the promise form.
+     * The callback form is progressive: onEvent fires as each relay delivers,
+     * so lists can paint before the slowest relay answers. The promise resolves
+     * with the full deduped set once every relay is done (EOSE) or the query
+     * times out.
      */
     async function queryEvents(filters, onEvent, onComplete, options) {
         let eventCallback = null;
@@ -226,52 +244,77 @@
 
         const timeout = opts.timeout ?? DEFAULT_QUERY_TIMEOUT;
         const deadline = withTimeout(timeout);
-        let events = [];
+        const events = [];
+        const seen = new Set();
+        const newestByAddress = new Map();
+        const pending = [];
 
         try {
-            events = await ensurePool().query(list, {
+            // req() streams per relay instead of waiting for the whole pool
+            for await (const message of ensurePool().req(list, {
                 signal: deadline.signal,
                 relays: opts.relays,
-            });
+                eoseTimeout: opts.eoseTimeout ?? DEFAULT_EOSE_TIMEOUT,
+            })) {
+                if (!message || message[0] !== 'EVENT') continue;
+
+                const event = message[2];
+                if (!event || !event.id) continue;
+
+                const address = replaceableAddress(event);
+                if (address) {
+                    // Keep the newest version of a replaceable/addressable event
+                    const previous = newestByAddress.get(address);
+                    if (previous && (previous.created_at || 0) >= (event.created_at || 0)) continue;
+                    newestByAddress.set(address, event);
+                } else {
+                    if (seen.has(event.id)) continue;
+                    seen.add(event.id);
+                }
+
+                events.push(event);
+                ingest(event);
+
+                if (eventCallback) {
+                    try {
+                        const result = eventCallback(event);
+                        if (result && typeof result.then === 'function') pending.push(result);
+                    } catch (error) {
+                        console.error('Nostr event callback failed:', error);
+                    }
+                }
+            }
         } catch (error) {
-            if (!deadline.signal.aborted) {
+            // An AbortError is how the pool ends a query (EOSE timeout or our
+            // deadline) - it is not a failure worth logging.
+            const aborted = error?.name === 'AbortError' || deadline.signal.aborted;
+            if (!aborted) {
                 console.warn('Nostr query failed:', error);
             }
-            events = [];
+            // Keep whatever arrived before the failure
         } finally {
             deadline.clear();
         }
 
-        ingestAll(events);
+        // Drop superseded versions so callers only see the final state
+        const finalEvents = events.filter(event => {
+            const address = replaceableAddress(event);
+            return !address || newestByAddress.get(address) === event;
+        });
 
-        if (eventCallback) {
-            const pending = [];
-            for (const event of events) {
-                try {
-                    const result = eventCallback(event);
-                    if (result && typeof result.then === 'function') pending.push(result);
-                } catch (error) {
-                    console.error('Nostr event callback failed:', error);
-                }
-            }
-            if (pending.length > 0) {
-                await Promise.allSettled(pending);
-            }
+        if (pending.length > 0) {
+            await Promise.allSettled(pending);
         }
 
         if (completeCallback) {
             try {
-                const result = completeCallback(events);
+                const result = completeCallback(finalEvents);
                 if (result && typeof result.then === 'function') await result;
             } catch (error) {
                 console.error('Nostr completion callback failed:', error);
             }
         }
-        return events;
-    }
-
-    function ingestAll(events) {
-        for (const event of events) ingest(event);
+        return finalEvents;
     }
 
     /**

@@ -5,6 +5,17 @@ Fix: the acceptance is no longer a browser-only flag — it lands in the same pa
 Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
 Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
 
+## v2.7.43 - 2026-12-03
+
+Fix: profile pages resolve their videos ~10x faster — first card in ~0.2-0.5s instead of ~3s, whole grid by ~1s instead of ~6.5s
+Perf: PlebsNostr.queryEvents is now progressive — it streams events from each relay through the callback as they arrive instead of waiting for the slowest relay, so every list (home, tag, search, liked, history, profiles) paints early
+Perf: profile no longer blocks on the kind-0 fetch — the cached profile renders instantly and a cold one is patched into the header when it lands
+Perf: profile live streams load in parallel with the video grid instead of after it
+Perf: the profile video grid inserts cards newest-first using a data-created-at compare (no more innerHTML scans per event), clears placeholders once, and batches lazy-load observation
+Perf: the video count for profile stats is reused from the loaded list instead of paging through relays again; follower counts report progress as batches arrive
+Fix: replaceable/addressable events (profiles, mute lists, settings, live streams) are de-duplicated by address with the newest version winning, which the streaming query needs
+Fix: expected AbortError from a finished relay query is no longer logged as a failure
+
 ## v2.7.42 - 2026-12-02
 
 Polish: an emptied grid now explains itself — "Videos from muted accounts are hidden" with Unmute (single account) and Manage muted users, instead of a blank area

@@ -29313,16 +29313,19 @@ function initEditVideoForm() {
 }
 
 // Get cached author stats (video count and follower count)
-async function getAuthorStats(pubkey) {
+async function getAuthorStats(pubkey, { videoCount: knownVideoCount, onFollowerProgress } = {}) {
     const cached = authorStatsCache.get(pubkey);
     if (cached && Date.now() - cached.timestamp < AUTHOR_STATS_CACHE_TTL) {
         return cached.stats;
     }
 
-    // Fetch video count and follower count sequentially to reduce relay load
     try {
-        const videoCount = await fetchAuthorVideoCount(pubkey);
-        const followerCount = await fetchAuthorFollowerCount(pubkey);
+        // When the caller already loaded the video list there is no reason to
+        // page through relays again just to count the same events.
+        const [videoCount, followerCount] = await Promise.all([
+            Number.isFinite(knownVideoCount) ? knownVideoCount : fetchAuthorVideoCount(pubkey),
+            fetchAuthorFollowerCount(pubkey, onFollowerProgress)
+        ]);
 
         const stats = { videoCount, followerCount };
         authorStatsCache.set(pubkey, { stats, timestamp: Date.now() });
@@ -29373,7 +29376,7 @@ async function fetchAuthorVideoCount(pubkey) {
                 }, () => {
                     clearTimeout(timeout);
                     resolve();
-                });
+                }, { eoseTimeout: 3500, timeout: 10000 });
             });
         } catch (error) {
             console.warn('Video count batch failed:', error);
@@ -29401,7 +29404,7 @@ async function fetchAuthorVideoCount(pubkey) {
 }
 
 // Fetch author's follower count from relays with pagination
-async function fetchAuthorFollowerCount(pubkey) {
+async function fetchAuthorFollowerCount(pubkey, onProgress) {
     const followers = new Set();
     let oldestTimestamp = Math.floor(Date.now() / 1000);
     let hasMore = true;
@@ -29436,7 +29439,7 @@ async function fetchAuthorFollowerCount(pubkey) {
                 }, () => {
                     clearTimeout(timeout);
                     resolve();
-                });
+                }, { eoseTimeout: 3500, timeout: 10000 });
             });
         } catch (error) {
             console.warn('Follower count batch failed:', error);
@@ -29444,6 +29447,11 @@ async function fetchAuthorFollowerCount(pubkey) {
         }
 
         batchCount++;
+
+        // Report the running total so the profile can show it while paging
+        if (typeof onProgress === 'function' && followers.size !== prevSize) {
+            try { onProgress(followers.size); } catch (error) { /* ignore */ }
+        }
 
         // Check if we got fewer new followers than expected - means no more data
         if (batchEvents.length < batchSize / 3 || followers.size === prevSize) {
@@ -30592,7 +30600,12 @@ async function loadProfile(pubkey) {
     mainContent.innerHTML = '<div class="spinner"></div>';
 
     try {
-        const profile = await fetchUserProfile(pubkey);
+        // Render with whatever is cached so the video grid can start immediately;
+        // a cold profile header is filled in when the fetch lands.
+        const cachedProfile = profileCache.get(pubkey);
+        const profilePromise = cachedProfile ? null : fetchUserProfile(pubkey);
+        const profile = cachedProfile || null;
+
         const displayName = profile?.name || profile?.display_name || `User ${pubkey.slice(0, 8)}`;
         const avatarUrl = profile?.picture || profile?.avatar || '';
         const nip05 = profile?.nip05 || '';
@@ -30605,7 +30618,8 @@ async function loadProfile(pubkey) {
         const isOwnProfile = currentUser && currentUser.pubkey === pubkey;
 
         const cardsPerRow = getCardsPerRow();
-        const skeletonCount = cardsPerRow * 10; // 10 rows of skeletons
+        // Two rows of placeholders is enough to signal loading
+        const skeletonCount = Math.min(cardsPerRow * 2, 8);
         const skeletons = Array(skeletonCount).fill(createSkeletonCard()).join('');
 
         // Format website URL for display
@@ -30760,33 +30774,54 @@ async function loadProfile(pubkey) {
             }
         }
 
-        // Defer profile stats loading to not block video grid loading
-        setTimeout(() => {
-            getAuthorStats(pubkey).then(stats => {
-                const statsEl = document.getElementById(`profile-stats-${pubkey}`);
-                if (statsEl) {
-                    const videoCountEl = statsEl.querySelector('.profile-stat:first-child');
-                    const followerCountEl = statsEl.querySelector('.profile-stat:last-child');
+        // Profile stats load once the video list is known, so the video count
+        // can be reused instead of paging through relays a second time.
+        let knownVideoCount = null;
+        let profileStatsLoaded = false;
 
-                    if (videoCountEl) {
-                        videoCountEl.classList.remove('loading');
-                        videoCountEl.innerHTML = `<span class="stat-value">${formatNumber(stats.videoCount)}</span> video${stats.videoCount !== 1 ? 's' : ''}`;
-                    }
-                    if (followerCountEl) {
-                        followerCountEl.classList.remove('loading');
-                        followerCountEl.innerHTML = `<span class="stat-value">${formatNumber(stats.followerCount)}</span> follower${stats.followerCount !== 1 ? 's' : ''}`;
-                    }
-                }
+        const refreshProfileStats = () => {
+            const statsEl = document.getElementById(`profile-stats-${pubkey}`);
+            if (!statsEl) return;
+
+            const videoCountEl = statsEl.querySelector('.profile-stat:first-child');
+            const followerCountEl = statsEl.querySelector('.profile-stat:last-child');
+
+            const setVideoCount = (count) => {
+                if (!videoCountEl || !Number.isFinite(count)) return;
+                videoCountEl.classList.remove('loading');
+                videoCountEl.innerHTML = `<span class="stat-value">${formatNumber(count)}</span> video${count !== 1 ? 's' : ''}`;
+            };
+            const setFollowerCount = (count) => {
+                if (!followerCountEl || !Number.isFinite(count)) return;
+                followerCountEl.classList.remove('loading');
+                followerCountEl.innerHTML = `<span class="stat-value">${formatNumber(count)}</span> follower${count !== 1 ? 's' : ''}`;
+            };
+
+            // The video list is already known - show that count immediately
+            if (Number.isFinite(knownVideoCount)) {
+                setVideoCount(knownVideoCount);
+            }
+
+            if (profileStatsLoaded) return;
+            profileStatsLoaded = true;
+
+            getAuthorStats(pubkey, {
+                videoCount: knownVideoCount,
+                // Show the follower total as batches arrive instead of waiting
+                onFollowerProgress: setFollowerCount
+            }).then(stats => {
+                setVideoCount(stats.videoCount);
+                setFollowerCount(stats.followerCount);
             }).catch(error => {
                 console.error('Failed to load profile stats:', error);
-                const statsEl = document.getElementById(`profile-stats-${pubkey}`);
-                if (statsEl) {
-                    statsEl.querySelectorAll('.profile-stat.loading').forEach(el => {
-                        el.classList.remove('loading');
-                    });
-                }
+                statsEl.querySelectorAll('.profile-stat.loading').forEach(el => {
+                    el.classList.remove('loading');
+                });
             });
-        }, 1000); // Wait 1 second for videos to start loading first
+        };
+
+        // Safety net in case the video query never completes
+        setTimeout(refreshProfileStats, 4000);
 
         isFollowingPromise.then(isFollowingUser => {
             const actionsDiv = document.getElementById(`profile-actions-${pubkey}`);
@@ -30840,6 +30875,23 @@ async function loadProfile(pubkey) {
         const shortEvents = [];
         const reactionQueue = new Set();
         let reactionTimer = null;
+        let skeletonsCleared = false;
+        let lazyObserveTimer = null;
+
+        // Live streams load in parallel with the video grid instead of after it
+        const livePromise = loadProfileLiveStreams(pubkey, profile)
+            .catch(error => console.warn('Failed to load profile live streams:', error));
+
+        // Fill the header in once a cold profile arrives, without holding up the grid
+        if (profilePromise) {
+            profilePromise
+                .then(freshProfile => {
+                    if (!freshProfile) return;
+                    patchProfileHeader(pubkey, freshProfile);
+                    loadProfileAndUpdateCards(pubkey);
+                })
+                .catch(error => console.warn('Failed to refresh profile header:', error));
+        }
 
         await queryEvents(filter, (event) => {
             const tags = event.tags || [];
@@ -30869,10 +30921,13 @@ async function loadProfile(pubkey) {
                 shortsSection.style.display = 'block';
             }
 
-            // Remove skeleton cards on first video
-            const skeletons = videoGrid.querySelectorAll('.skeleton-card');
-            if (skeletons.length > 0) {
-                skeletons.forEach(s => s.remove());
+            // Remove skeleton cards once, on the first video
+            if (!skeletonsCleared && videoGrid) {
+                const skeletons = videoGrid.querySelectorAll('.skeleton-card');
+                if (skeletons.length > 0) {
+                    skeletons.forEach(s => s.remove());
+                    skeletonsCleared = true;
+                }
             }
 
             const cachedReactions = reactionsCache.get(event.id);
@@ -30884,26 +30939,34 @@ async function loadProfile(pubkey) {
             tempDiv.innerHTML = cardHTML;
 
             if (tempDiv.firstElementChild) {
+                const card = tempDiv.firstElementChild;
+                const cardTimestamp = event.created_at || 0;
+                card.dataset.createdAt = String(cardTimestamp);
+
+                // Insert newest-first by timestamp (no innerHTML scans)
                 let inserted = false;
                 const existingCards = targetGrid.querySelectorAll('.video-card, .short-card');
 
                 for (let i = 0; i < existingCards.length; i++) {
-                    const cardEvent = targetEvents.find(e =>
-                        existingCards[i].innerHTML.includes(e.id)
-                    );
-                    if (cardEvent && event.created_at > cardEvent.created_at) {
-                        existingCards[i].parentNode.insertBefore(tempDiv.firstElementChild, existingCards[i]);
+                    const existingTimestamp = Number(existingCards[i].dataset.createdAt || 0);
+                    if (existingTimestamp && existingTimestamp < cardTimestamp) {
+                        existingCards[i].before(card);
                         inserted = true;
                         break;
                     }
                 }
 
                 if (!inserted) {
-                    targetGrid.appendChild(tempDiv.firstElementChild);
+                    targetGrid.appendChild(card);
                 }
 
-                // Observe new card for lazy loading
-                observeLazyCards();
+                // Observe new cards in a batch instead of on every event
+                if (!lazyObserveTimer) {
+                    lazyObserveTimer = setTimeout(() => {
+                        lazyObserveTimer = null;
+                        observeLazyCards();
+                    }, 150);
+                }
             }
 
             reactionQueue.add(event.id);
@@ -30921,92 +30984,142 @@ async function loadProfile(pubkey) {
             }, 200);
 
         }, () => {
+            // The video list is complete: reuse it for the profile stats
+            // instead of paging through relays a second time
+            knownVideoCount = videoEvents.length + shortEvents.length;
+
             if (videoEvents.length === 0) {
                 videoGrid.innerHTML = `<p class="empty-state">${t('empty.noUploadedVideos')}</p>`;
             }
+
+            refreshProfileStats();
         });
 
-        // Load live streams for this user
-        const liveFilter = {
-            kinds: [NIP53_LIVE_EVENT_KIND],
-            authors: [pubkey],
-            limit: 50
-        };
-
-        const liveGrid = document.getElementById('profileLiveGrid');
-        const liveSection = document.getElementById('profileLiveSection');
-        const liveEvents = [];
-
-        await queryEvents(liveFilter, (event) => {
-            const liveData = parseLiveEvent(event);
-            if (!liveData) return;
-
-            allEvents.set(event.id, event);
-            liveEvents.push({ event, liveData });
-
-            // Show live section
-            if (liveSection) {
-                liveSection.style.display = 'block';
-            }
-
-            // Check if active (live) or ended
-            const isActive = isLiveStreamActive(liveData);
-            const isEnded = isLiveStreamEnded(liveData);
-
-            // Create and insert card
-            const cardHTML = createLiveStreamCard(event, liveData, profile, isEnded);
-
-            const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = cardHTML;
-
-            if (tempDiv.firstElementChild) {
-                // Sort: active streams first, then by date
-                let inserted = false;
-                const existingCards = liveGrid.querySelectorAll('.video-card');
-
-                for (let i = 0; i < existingCards.length; i++) {
-                    const existingCard = existingCards[i];
-                    const existingIsLive = existingCard.classList.contains('is-live') &&
-                        existingCard.querySelector('.live-badge');
-
-                    // Active streams go before ended ones
-                    if (isActive && !existingIsLive) {
-                        existingCard.parentNode.insertBefore(tempDiv.firstElementChild, existingCard);
-                        inserted = true;
-                        break;
-                    }
-
-                    // Among same status, sort by date
-                    if (isActive === !!existingIsLive) {
-                        const existingEventId = existingCard.dataset.liveEventId;
-                        const existingEvent = allEvents.get(existingEventId);
-                        if (existingEvent && event.created_at > existingEvent.created_at) {
-                            existingCard.parentNode.insertBefore(tempDiv.firstElementChild, existingCard);
-                            inserted = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!inserted) {
-                    liveGrid.appendChild(tempDiv.firstElementChild);
-                }
-            }
-        }, () => {
-            // Live streams loaded - load viewer counts for active streams
-            const activeLiveIds = liveEvents
-                .filter(({ liveData }) => isLiveStreamActive(liveData))
-                .map(({ event }) => event.id);
-
-            if (activeLiveIds.length > 0) {
-                loadLiveStreamCardsViewers(activeLiveIds);
-            }
-        });
 
     } catch (error) {
         console.error('Failed to load profile:', error);
         mainContent.innerHTML = `<div class="error-message">${t('empty.failedLoadProfile')}</div>`;
     }
+}
+
+// Fill in a profile header that was rendered before the profile arrived
+function patchProfileHeader(pubkey, profile) {
+    const header = document.querySelector('.profile-header');
+    if (!header || !profile) return;
+
+    const displayName = profile.name || profile.display_name || '';
+    const nameEl = header.querySelector('.profile-name');
+    if (nameEl && displayName) nameEl.textContent = displayName;
+
+    const avatarEl = header.querySelector('.profile-avatar');
+    const picture = profile.picture || profile.avatar || '';
+    if (avatarEl && picture && !avatarEl.querySelector('img')) {
+        avatarEl.innerHTML = `<img src="${escapeHtml(picture)}" alt="${escapeHtml(displayName)}">`;
+    }
+
+    const infoEl = header.querySelector('.profile-info');
+    if (!infoEl) return;
+
+    if (profile.nip05 && !infoEl.querySelector('.profile-nip05') && nameEl) {
+        const nip05El = document.createElement('div');
+        nip05El.className = 'profile-nip05';
+        nip05El.textContent = profile.nip05;
+        nameEl.insertAdjacentElement('afterend', nip05El);
+    }
+
+    if (profile.website && !infoEl.querySelector('.profile-website')) {
+        const website = profile.website;
+        const websiteDisplay = website.replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const websiteHref = website.startsWith('http') ? website : `https://${website}`;
+        const websiteEl = document.createElement('div');
+        websiteEl.className = 'profile-website';
+        websiteEl.innerHTML = `<a href="${escapeHtml(websiteHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(websiteDisplay)}</a>`;
+        infoEl.appendChild(websiteEl);
+    }
+
+    if (profile.about && !infoEl.querySelector('.profile-bio-container')) {
+        const bioEl = document.createElement('div');
+        bioEl.className = 'profile-bio-container';
+        bioEl.innerHTML = `<div id="profile-bio" class="profile-bio ${profile.about.length > 300 ? 'collapsed' : ''}">
+            <p style="white-space: pre-wrap; margin: 0;">${processTextWithLinks(profile.about)}</p>
+        </div>`;
+        if (profile.about.length > 300) {
+            bioEl.insertAdjacentHTML('beforeend', `<button id="bio-toggle" class="bio-toggle-btn" onclick="toggleBio()">Show More</button>`);
+        }
+        infoEl.appendChild(bioEl);
+    }
+
+    // Keep the document title consistent with the loaded profile
+    if (displayName && document.title.includes(`User ${pubkey.slice(0, 8)}`)) {
+        document.title = `${displayName} - Plebs`;
+    }
+}
+
+// Live streams for a profile, run in parallel with the video grid
+async function loadProfileLiveStreams(pubkey, profile) {
+    const liveGrid = document.getElementById('profileLiveGrid');
+    const liveSection = document.getElementById('profileLiveSection');
+    if (!liveGrid) return;
+
+    const liveEvents = [];
+    const liveFilter = {
+        kinds: [NIP53_LIVE_EVENT_KIND],
+        authors: [pubkey],
+        limit: 50
+    };
+
+    await queryEvents(liveFilter, (event) => {
+        const liveData = parseLiveEvent(event);
+        if (!liveData) return;
+
+        allEvents.set(event.id, event);
+        liveEvents.push({ event, liveData });
+
+        if (liveSection) liveSection.style.display = 'block';
+
+        const isActive = isLiveStreamActive(liveData);
+        const isEnded = isLiveStreamEnded(liveData);
+        const cardHTML = createLiveStreamCard(event, liveData, profile, isEnded);
+
+        const tempDiv = document.createElement('div');
+        tempDiv.innerHTML = cardHTML;
+        if (!tempDiv.firstElementChild) return;
+
+        // Active streams first, then newest first
+        let inserted = false;
+        const existingCards = liveGrid.querySelectorAll('.video-card');
+
+        for (let i = 0; i < existingCards.length; i++) {
+            const existingCard = existingCards[i];
+            const existingIsLive = existingCard.classList.contains('is-live') &&
+                existingCard.querySelector('.live-badge');
+
+            if (isActive && !existingIsLive) {
+                existingCard.parentNode.insertBefore(tempDiv.firstElementChild, existingCard);
+                inserted = true;
+                break;
+            }
+
+            if (isActive === !!existingIsLive) {
+                const existingEvent = allEvents.get(existingCard.dataset.liveEventId);
+                if (existingEvent && event.created_at > existingEvent.created_at) {
+                    existingCard.parentNode.insertBefore(tempDiv.firstElementChild, existingCard);
+                    inserted = true;
+                    break;
+                }
+            }
+        }
+
+        if (!inserted) liveGrid.appendChild(tempDiv.firstElementChild);
+    }, () => {
+        const activeLiveIds = liveEvents
+            .filter(({ liveData }) => isLiveStreamActive(liveData))
+            .map(({ event }) => event.id);
+
+        if (activeLiveIds.length > 0) {
+            loadLiveStreamCardsViewers(activeLiveIds);
+        }
+    });
 }
 
 // Search videos

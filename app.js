@@ -14120,6 +14120,20 @@ function renderSettingsSyncStatus() {
 
 // --- public API -------------------------------------------------------------
 
+// "Don't ask again" used to be a browser-only flag. Fold it into the settings
+// once, so an acceptance made before this change is carried into the encrypted
+// payload instead of being dropped the next time applySettings() runs.
+// Safe to call repeatedly: applySettings() clears the flags once the setting is
+// on, so a later re-enable of warnings cannot be undone here.
+function migrateLegacyWarningChoices() {
+    if (localStorage.getItem('allowNSFW') === 'true' && userSettings.showNSFWWarnings !== false) {
+        userSettings.showNSFWWarnings = false;
+    }
+    if (localStorage.getItem('allowCommunityWarning') === 'true' && userSettings.showCommunityWarnings !== false) {
+        userSettings.showCommunityWarnings = false;
+    }
+}
+
 // Initialize settings after login
 async function initializeSettings() {
     if (isInitializingSettings) return;
@@ -14131,6 +14145,9 @@ async function initializeSettings() {
         // Apply local settings first so the UI is correct even if the network is slow
         if (local.exists && local.settings) {
             userSettings = withSettingsDefaults(local.settings);
+            // Before applySettings() clears them, fold any browser-only
+            // "don't ask again" flags into the settings so they sync
+            migrateLegacyWarningChoices();
             applySettings();
         }
 
@@ -14729,6 +14746,44 @@ function toggleNip65Relays() {
 function togglePremiumBlossom() {
     const checkbox = document.getElementById('usePremiumBlossom');
     userSettings.usePremiumBlossom = checkbox.checked;
+}
+
+// Remember a content-warning decision ("Don't ask again").
+// The acceptance is stored as the matching warning setting rather than in a
+// browser-only flag, so it is part of the encrypted NIP-78 payload and follows
+// the user to their other devices. localStorage is still mirrored for signed-out
+// browsing and for older tabs that read the legacy flag.
+function rememberWarningChoice(kind) {
+    const isNsfw = kind === 'nsfw';
+    const settingKey = isNsfw ? 'showNSFWWarnings' : 'showCommunityWarnings';
+
+    userSettings[settingKey] = false;
+
+    if (isNsfw) {
+        sessionNSFWAllowed = true;
+        localStorage.setItem('allowNSFW', 'true');
+    } else {
+        localStorage.setItem('allowCommunityWarning', 'true');
+    }
+
+    // Stamp the change locally so this device wins the last-write-wins sync,
+    // then mirror it into the encrypted settings event.
+    persistSettingsLocally(userSettings);
+    if (currentUser && userSettings.saveToNostr) {
+        const pushSettings = () => saveSettingsToNostr({ silent: true }).catch(error =>
+            console.warn('[Settings] Could not sync the warning preference:', error?.message));
+
+        // A save may already be in flight; queue this one so the new value lands
+        if (settingsSyncInFlight) {
+            settingsSyncInFlight.then(pushSettings, pushSettings);
+        } else {
+            pushSettings();
+        }
+    }
+
+    // Keep the settings dialog honest if it is open behind the warning modal
+    const checkbox = document.getElementById(isNsfw ? 'showNSFWWarnings' : 'showCommunityWarnings');
+    if (checkbox) checkbox.checked = false;
 }
 
 // Save settings
@@ -20943,13 +20998,19 @@ function updateZapButton(eventId, totalZaps) {
     }
 }
 
-// Check NSFW preference
+// Check NSFW preference.
+// The synced settings are the source of truth, so a "don't ask again" choice
+// accepted on another device applies straight away. The legacy localStorage
+// flags still cover signed-out browsing.
 function shouldShowNSFW() {
-    return localStorage.getItem('allowNSFW') === 'true' || sessionNSFWAllowed;
+    if (sessionNSFWAllowed) return true;
+    if (userSettings && userSettings.showNSFWWarnings === false) return true;
+    return localStorage.getItem('allowNSFW') === 'true';
 }
 
 // Check community warning preference
 function shouldSkipCommunityWarning() {
+    if (userSettings && userSettings.showCommunityWarnings === false) return true;
     return localStorage.getItem('allowCommunityWarning') === 'true';
 }
 
@@ -35361,11 +35422,13 @@ function proceedRatioed() {
         const rememberChoice = document.getElementById('rememberCommunityWarning').checked;
 
         if (rememberChoice) {
-            localStorage.setItem('allowCommunityWarning', 'true');
+            rememberWarningChoice('community');
         }
 
         sessionRatioedAllowed.add(eventId);
         document.getElementById('ratioedModal').classList.remove('active');
+        // The choice is now stored; don't leave the box ticked for next time
+        document.getElementById('rememberCommunityWarning').checked = false;
         pendingRatioedAction = null;
 
         if (type === 'live') {
@@ -35417,12 +35480,14 @@ async function confirmNSFW() {
     const rememberChoice = document.getElementById('rememberNSFW').checked;
 
     if (rememberChoice) {
-        localStorage.setItem('allowNSFW', 'true');
+        rememberWarningChoice('nsfw');
     }
 
     sessionNSFWAllowed = true;
 
     document.getElementById('nsfwModal').classList.remove('active');
+    // The choice is now stored; don't leave the box ticked for next time
+    document.getElementById('rememberNSFW').checked = false;
 
     if (pendingNSFWAction && pendingNSFWAction.action === 'playVideo') {
         const eventId = pendingNSFWAction.eventId;

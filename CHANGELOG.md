@@ -1,3 +1,10 @@
+## v2.7.43 - 2026-12-02
+
+Fix: "Don't ask again" on the NSFW and community-warning dialogs is now stored in your synced settings, so the encrypted NIP-78 copy carries it and your other devices stop asking too
+Fix: the acceptance is no longer a browser-only flag — it lands in the same payload as "Show NSFW warnings" / "Show community warnings", so the two controls can never disagree
+Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
+Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
+
 ## v2.7.42 - 2026-12-02
 
 Polish: an emptied grid now explains itself — "Videos from muted accounts are hidden" with Unmute (single account) and Manage muted users, instead of a blank area

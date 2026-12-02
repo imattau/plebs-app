@@ -29687,6 +29687,11 @@ async function fetchMuteList() {
 
     muteListLoaded = true;
 
+    // The list can arrive after feeds have already rendered — clear those cards
+    if (mutedUsersCache.size > 0) {
+        purgeMutedContentFromFeeds();
+    }
+
     // Re-filter live chat messages if currently on live stream page
     if (currentView === 'live') {
         filterMutedChatMessages();
@@ -29793,6 +29798,106 @@ function hideContentFromMutedUser(pubkey) {
     });
 }
 
+// ===== IMMEDIATE MUTE ENFORCEMENT =====
+// Muting should take effect on screen right away, not on the next reload.
+// These helpers strip already-rendered cards for muted accounts, collapse the
+// sections they leave empty and refresh feeds after an unmute.
+
+const MUTED_CARD_SELECTOR = '.video-card[data-pubkey], .sidebar-video-card[data-pubkey], .muted-content-placeholder[data-pubkey]';
+
+/**
+ * Remove rendered video/live cards from the DOM.
+ * @param {Set<string>|null} pubkeys accounts to remove (null = whole mute list)
+ * @returns {number} how many cards were removed
+ */
+function removeMutedVideoCardsFromDOM(pubkeys = null) {
+    const muted = pubkeys instanceof Set ? pubkeys : mutedUsersCache;
+    if (!muted || muted.size === 0) return 0;
+
+    const cards = document.querySelectorAll(MUTED_CARD_SELECTOR);
+    if (cards.length === 0) return 0;
+
+    const containers = new Set();
+    let removed = 0;
+
+    cards.forEach(card => {
+        const pubkey = card.dataset.pubkey;
+        if (!pubkey || !muted.has(pubkey)) return;
+        // Content the user explicitly revealed stays visible for this session
+        if (sessionUnhiddenMutedUsers.has(pubkey)) return;
+
+        const container = card.closest('[id$="Grid"], .sidebar-recommendations-grid');
+        if (container) containers.add(container);
+        card.remove();
+        removed++;
+    });
+
+    if (removed === 0) return 0;
+
+    containers.forEach(collapseEmptyVideoContainer);
+
+    // Drop a queued autoplay card that belongs to a now-muted account
+    if (typeof nextVideoData !== 'undefined' && nextVideoData && muted.has(nextVideoData.pubkey) &&
+        !sessionUnhiddenMutedUsers.has(nextVideoData.pubkey)) {
+        nextVideoData = null;
+        if (typeof hideNextVideoOverlay === 'function') hideNextVideoOverlay();
+    }
+
+    return removed;
+}
+
+// Hide a section whose cards were all removed; keep Trending's own empty state
+function collapseEmptyVideoContainer(container) {
+    if (!container || !container.isConnected) return;
+
+    const remaining = container.querySelectorAll('.video-card, .sidebar-video-card');
+    if (remaining.length > 0) {
+        if (container.id === 'trendingGrid' && typeof initializeCarousel === 'function') {
+            initializeCarousel();
+        }
+        return;
+    }
+
+    if (container.id === 'trendingGrid') {
+        container.innerHTML = `<p class="empty-state">${t('empty.noTrendingVideos')}</p>`;
+        const trendingViewMore = container.closest('.home-section')?.querySelector('.view-more-container');
+        if (trendingViewMore) trendingViewMore.style.display = 'none';
+        return;
+    }
+
+    const section = container.closest('.home-section');
+    if (!section) return;
+
+    const viewMore = section.querySelector('.view-more-container');
+    if (viewMore) viewMore.style.display = 'none';
+
+    if (!section.querySelector('.video-card, .sidebar-video-card')) {
+        section.style.display = 'none';
+    }
+}
+
+// Called once the mute list arrives (it can land after the feeds rendered)
+function purgeMutedContentFromFeeds() {
+    return removeMutedVideoCardsFromDOM();
+}
+
+// After unmuting, let the muted account's content come back
+function refreshFeedsAfterMuteChange() {
+    if (!currentUser) return;
+
+    const hash = window.location.hash || '';
+    // Never restart a playing video or a live stream just to refresh a list
+    if (hash.startsWith('#/video/') || hash.startsWith('#/live/')) {
+        showToast('Unmuted — their videos will appear as you browse', 'info');
+        return;
+    }
+
+    setTimeout(() => {
+        Promise.resolve(handleRoute()).catch(error =>
+            console.warn('Failed to refresh feeds after unmute:', error));
+    }, 100);
+}
+
 // Unhide a specific muted comment inline (without reloading all comments)
 function unhideMutedComment(commentId, pubkey) {
     sessionUnhiddenMutedUsers.add(pubkey);
@@ -29851,7 +29956,12 @@ async function muteUser(pubkey) {
         if (!currentMuteTags.some(tag => tag[1] === pubkey)) {
             currentMuteTags.push(['p', pubkey]);
         } else {
-            return true; // Already muted
+            // Already on the list, but still make the UI reflect it
+            mutedUsersCache.add(pubkey);
+            sessionUnhiddenMutedUsers.delete(pubkey);
+            hideContentFromMutedUser(pubkey);
+            removeMutedVideoCardsFromDOM(new Set([pubkey]));
+            return true;
         }
 
         // Create new mute list event
@@ -29871,6 +29981,8 @@ async function muteUser(pubkey) {
             sessionUnhiddenMutedUsers.delete(pubkey);
             // Immediately hide comments and chat messages from this user
             hideContentFromMutedUser(pubkey);
+            // Immediately drop their videos/live streams from every feed
+            removeMutedVideoCardsFromDOM(new Set([pubkey]));
         }
 
         return published;
@@ -29920,6 +30032,8 @@ async function unmuteUser(pubkey) {
         if (published) {
             mutedUsersCache.delete(pubkey);
             sessionUnhiddenMutedUsers.delete(pubkey);
+            // Bring their content back without a manual reload
+            refreshFeedsAfterMuteChange();
         }
 
         return published;
@@ -29959,12 +30073,10 @@ async function handleMute(pubkey, isCurrentlyMuted) {
         button.setAttribute('onclick', `handleMute('${pubkey}', ${newMutedState})`);
 
         // Show toast notification
-        showToast(newMutedState ? 'User muted' : 'User unmuted', 'success');
+        showToast(newMutedState ? 'User muted — their videos are hidden' : 'User unmuted', 'success');
 
-        // If we just muted, reload the page to filter out their content
-        if (newMutedState && (currentView.startsWith('home') || currentView === 'home')) {
-            setTimeout(() => handleRoute(), 500);
-        }
+        // Muting removes their cards instantly in muteUser(); unmuting refreshes
+        // the feed in unmuteUser(). No page reload needed here.
     } else {
         button.innerHTML = originalContent;
         showToast('Failed to update mute status. Please try again.', 'error');
@@ -35643,12 +35755,9 @@ function createVideoCard(event, profile, reactions, isTrending = false, trending
         return ''; // Silently skip blocked content
     }
 
-    // Check if content from this user should be hidden (muted)
+    // Muted accounts are removed from feeds entirely (no placeholder)
     if (shouldHideMutedContent(event.pubkey)) {
-        // For trending, just skip entirely
-        if (isTrending) return '';
-        // For other views, show a placeholder with event ID for in-place replacement
-        return createMutedContentPlaceholder(event.pubkey, 'video', event.id);
+        return '';
     }
 
     // Check if content matches enabled filter packs

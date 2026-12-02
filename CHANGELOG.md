@@ -1,3 +1,12 @@
+## v2.7.41 - 2026-12-02
+
+Fix: muting an account now removes their videos, shorts and live streams from every feed on screen immediately — no reload, no "hidden content" placeholder
+Fix: sections that only held the muted account's videos collapse (Featured topics, Live, Shorts) and Trending falls back to its empty state
+Fix: if the mute list arrives after the feed has rendered (login), anything already on screen from muted accounts is removed at that point
+Fix: unmuting refreshes the feed so their content comes back; on a video or live page it just toasts instead of restarting playback
+Fix: the Up Next autoplay card is dropped when its author is muted
+Fix: muting an account that was already on the list still clears their cards (the early return used to skip the UI update)
+
 ## v2.7.40 - 2026-12-02
 
 Add: settings sync is now end-to-end encrypted — a self-encrypted NIP-78 event (kind 30078, d="plebs-settings") replaces the plaintext one, using NIP-44 via your signer (NIP-04 fallback, local key / NIP-07 / NIP-46 all supported)

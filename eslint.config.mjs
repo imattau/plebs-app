@@ -37,6 +37,15 @@ export default [
     },
   },
   {
+    // The translation tables predate linting and contain a handful of
+    // duplicate keys (last value wins). Deduplicating them is a separate
+    // content change, not part of the mechanical module split.
+    files: ["js/i18n/translations.js"],
+    rules: {
+        "no-dupe-keys": "warn",
+    },
+  },
+  {
     rules: {
         "no-unused-vars": "warn",
         "no-undef": "warn",

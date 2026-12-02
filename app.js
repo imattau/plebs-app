@@ -6264,8 +6264,6 @@ const corsFailedUrls = new Set();
 // Mute list cache (NIP-51 kind 10000)
 let mutedUsersCache = new Set();
 let muteListLoaded = false;
-// Which account the cache belongs to, so switching accounts cannot inherit it
-let muteListOwner = null;
 // Session-based "temporarily show" for muted user content
 let sessionUnhiddenMutedUsers = new Set();
 
@@ -11376,7 +11374,6 @@ function clearStoredLogin() {
     // Clear mute list cache
     mutedUsersCache.clear();
     muteListLoaded = false;
-    muteListOwner = null;
     sessionUnhiddenMutedUsers.clear();
     updateUserInterface();
 }
@@ -15129,6 +15126,9 @@ function navigateTo(path) {
 async function handleRoute() {
     hideNotificationsModal();
 
+    // Leaving the immersive shorts view stops its videos and restores the shell
+    teardownShortsImmersive();
+
     // Clean up live chat subscriptions when navigating away
     if (currentView === 'live') {
         cleanupLiveChatSubscriptions();
@@ -15301,6 +15301,8 @@ async function handleRoute() {
         }).catch(error => {
             console.error('Failed to fetch profile metadata:', error);
         });
+    } else if (pathParts[0] === 'shorts') {
+        loadShortsImmersive();
     } else if (pathParts[0] === 'tag' && pathParts[1]) {
         const originalTag = pathParts[1];
         const normalizedTag = originalTag.toLowerCase();
@@ -15853,7 +15855,6 @@ async function loadNotifications() {
 
             const item = document.createElement('div');
             item.className = 'notification-item';
-            item.dataset.pubkey = notificationPubkey;
             item.innerHTML = `
                 <div class="notification-content">
                     <div class="notification-author">
@@ -17354,8 +17355,8 @@ async function loadSidebarRecommendations(currentVideoEvent) {
                 if (videoHash) usedHashes.add(videoHash);
             }
 
-            // Set next video data from the first visible video
-            if (!nextVideoData && !shouldHideMutedContent(event.pubkey)) {
+            // Set next video data from first rendered video
+            if (renderedIds.size === 1) {
                 const videoData = parseVideoEvent(event);
                 const reactions = reactionsCache.get(event.id) || {};
                 const isNSFW = isVideoNSFW(event);
@@ -24265,6 +24266,12 @@ async function loadHomeFeed() {
                     </svg>
                     ${t('section.shorts')}
                 </h2>
+                <button class="shorts-fullscreen-btn" onclick="navigateTo('/shorts')" aria-label="Open full screen shorts">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+                    </svg>
+                    <span>Full screen</span>
+                </button>
             </div>
             <div class="shorts-grid" id="shortsGrid">
                 ${shortSkeletons}
@@ -24450,14 +24457,11 @@ async function loadLiveNowSection() {
         // Sort by viewer count (most viewers first)
         liveStreams.sort((a, b) => (b.liveData.currentParticipants || 0) - (a.liveData.currentParticipants || 0));
 
-        // Skip muted streamers before slicing so the row still fills up
-        const visibleStreams = liveStreams.filter(({ event }) => !shouldHideMutedContent(event.pubkey));
-
         // Cache for View More
-        cachedLiveStreams = visibleStreams;
+        cachedLiveStreams = liveStreams;
 
         // Show up to maxInitialCards live streams initially
-        const streamsToShow = visibleStreams.slice(0, maxInitialCards);
+        const streamsToShow = liveStreams.slice(0, maxInitialCards);
         const liveEventIds = [];
 
         for (const { event, liveData } of streamsToShow) {
@@ -29757,15 +29761,7 @@ async function fetchMuteList() {
     if (!currentUser) {
         mutedUsersCache.clear();
         muteListLoaded = false;
-        muteListOwner = null;
         return;
-    }
-
-    // A cache left over from another account must not be applied to this one
-    if (muteListOwner !== currentUser.pubkey) {
-        mutedUsersCache.clear();
-        muteListOwner = currentUser.pubkey;
-        muteListLoaded = false;
     }
 
     const filter = {
@@ -29774,56 +29770,25 @@ async function fetchMuteList() {
         limit: 1
     };
 
-    // Several relays can answer; keep the newest list instead of letting the
-    // slowest (possibly stale) copy win, which would resurrect muted accounts
-    let newestEvent = null;
-
     await new Promise((resolve) => {
         queryEvents(filter, (event) => {
-            if (!newestEvent || (event.created_at || 0) > (newestEvent.created_at || 0)) {
-                newestEvent = event;
-            }
+            mutedUsersCache.clear();
+            const pTags = event.tags.filter(tag => tag[0] === 'p');
+            pTags.forEach(tag => mutedUsersCache.add(tag[1]));
         }, resolve);
     });
 
-    if (newestEvent) {
-        mutedUsersCache.clear();
-        newestEvent.tags
-            .filter(tag => tag[0] === 'p' && tag[1])
-            .forEach(tag => mutedUsersCache.add(tag[1]));
-    }
-
     muteListLoaded = true;
 
+    // The list can arrive after feeds have already rendered — clear those cards
     if (mutedUsersCache.size > 0) {
-        // The list can arrive after content has already rendered — clear it all
         purgeMutedContentFromFeeds();
-        filterMutedCommentsInDOM();
-        filterMutedNotificationsInDOM();
-        if (currentView === 'live') {
-            filterMutedChatMessages();
-        }
-        refreshMutedProfileViewIfNeeded();
     }
-}
 
-// If the mute list lands while a now-muted profile is on screen, swap their
-// grids for the "is muted" notice (same markup the profile route renders)
-function refreshMutedProfileViewIfNeeded() {
-    const match = (window.location.hash || '').match(/^#\/profile\/([0-9a-f]{64})/i);
-    if (!match || !shouldHideMutedContent(match[1])) return;
-
-    const pubkey = match[1];
-    const videoGrid = document.getElementById('profileVideoGrid');
-    if (!videoGrid || videoGrid.querySelector('[data-muted-notice]')) return;
-
-    const profile = profileCache.get(pubkey);
-    videoGrid.innerHTML = mutedProfileNoticeHTML(pubkey, profile?.name || profile?.display_name);
-
-    const shortsSection = document.getElementById('profileShortsSection');
-    if (shortsSection) shortsSection.style.display = 'none';
-    const liveSection = document.getElementById('profileLiveSection');
-    if (liveSection) liveSection.style.display = 'none';
+    // Re-filter live chat messages if currently on live stream page
+    if (currentView === 'live') {
+        filterMutedChatMessages();
+    }
 }
 
 // Re-filter chat messages to hide any from newly-identified muted users
@@ -29857,11 +29822,9 @@ function filterMutedChatMessages() {
     });
 }
 
-// Check if a user is muted.
-// The mute list is filled before muteListLoaded flips, and comments/chat can
-// render in that window, so consult the cache directly instead of the flag.
+// Check if a user is muted
 function isUserMuted(pubkey) {
-    if (!currentUser || !pubkey) return false;
+    if (!currentUser || !muteListLoaded) return false;
     return mutedUsersCache.has(pubkey);
 }
 
@@ -29885,79 +29848,28 @@ async function handleChatMute(pubkey) {
     }
 }
 
-// Markup for a comment we are hiding because its author is muted
-function mutedCommentPlaceholderHTML(pubkey, commentId) {
-    return `
-        <div class="muted-placeholder-content muted-comment">
-            <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
-            <span>Comment from muted user hidden</span>
-            <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${commentId || ''}', '${pubkey}')">
-                Show
-            </button>
-        </div>
-    `;
-}
-
-// Swap an already-rendered comment for the muted placeholder, keeping its
-// thread depth and any replies so the conversation stays in place
-function markCommentAsMuted(commentEl, pubkey) {
-    if (!commentEl) return;
-    const commentId = commentEl.dataset.commentId || '';
-    const depth = Math.min(parseInt(commentEl.dataset.depth || '0', 10) || 0, 3);
-
-    // Replies live inside this element — keep them visible
-    let childrenContainer = null;
-    for (const child of commentEl.children) {
-        if (child.classList && child.classList.contains('comment-children')) {
-            childrenContainer = child;
-            break;
-        }
-    }
-
-    commentEl.className = 'comment muted-comment-placeholder';
-    commentEl.dataset.commentId = commentId;
-    commentEl.dataset.pubkey = pubkey;
-    commentEl.dataset.depth = String(depth);
-    commentEl.innerHTML = mutedCommentPlaceholderHTML(pubkey, commentId);
-    if (childrenContainer) commentEl.appendChild(childrenContainer);
-}
-
-// Hide every comment on screen that belongs to a muted account.
-// Runs when the mute list arrives after comments have rendered, and after a mute.
-function filterMutedCommentsInDOM() {
-    if (!currentUser || mutedUsersCache.size === 0) return 0;
-
-    const comments = document.querySelectorAll('.comment[data-pubkey]:not(.muted-comment-placeholder)');
-    let hidden = 0;
-    comments.forEach(commentEl => {
-        const pubkey = commentEl.dataset.pubkey;
-        if (!shouldHideMutedContent(pubkey)) return;
-        markCommentAsMuted(commentEl, pubkey);
-        hidden++;
-    });
-    return hidden;
-}
-
-// Drop notification rows from muted accounts when the list arrives while the
-// notifications dialog is open
-function filterMutedNotificationsInDOM() {
-    if (!currentUser || mutedUsersCache.size === 0) return 0;
-
-    const items = document.querySelectorAll('#notificationsList .notification-item[data-pubkey]');
-    let removed = 0;
-    items.forEach(item => {
-        if (!shouldHideMutedContent(item.dataset.pubkey)) return;
-        item.remove();
-        removed++;
-    });
-    return removed;
-}
-
 // Hide all comments and chat messages from a muted user immediately
 function hideContentFromMutedUser(pubkey) {
     // Hide video comments from this user
     const comments = document.querySelectorAll(`.comment[data-pubkey="${pubkey}"]:not(.muted-comment-placeholder)`);
-    comments.forEach(comment => markCommentAsMuted(comment, pubkey));
+    comments.forEach(comment => {
+        const depth = comment.dataset.depth || 0;
+        const commentId = comment.dataset.commentId;
+        const placeholderHTML = `
+            <div class="muted-placeholder-content muted-comment">
+                <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
+                <span>Comment from muted user hidden</span>
+                <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${commentId}', '${pubkey}')">
+                    Show
+                </button>
+            </div>
+        `;
+        comment.className = 'comment muted-comment-placeholder';
+        comment.dataset.commentId = commentId;
+        comment.dataset.pubkey = pubkey;
+        comment.dataset.depth = Math.min(depth, 3);
+        comment.innerHTML = placeholderHTML;
+    });
 
     // Hide live chat messages from this user
     const chatMessages = document.querySelectorAll(`.chat-message[data-pubkey="${pubkey}"]:not(.muted-chat-message)`);
@@ -30172,30 +30084,22 @@ function unhideMutedComment(commentId, pubkey) {
 
     // Find the comment in currentCommentsState
     const comment = currentCommentsState.comments.find(c => c.id === commentId);
-    if (!comment) return;
+    if (comment) {
+        // Get depth from placeholder
+        const depth = parseInt(placeholder.dataset.depth || '0', 10);
+        const commentWithDepth = { ...comment, depth, children: [] };
 
-    // Replies stay attached to the placeholder, so carry them over
-    let childrenContainer = null;
-    for (const child of placeholder.children) {
-        if (child.classList && child.classList.contains('comment-children')) {
-            childrenContainer = child;
-            break;
-        }
+        // Create the comment element
+        const commentElement = createCommentElement(
+            commentWithDepth,
+            profileCache,
+            currentCommentsState.reactions,
+            currentCommentsState.zaps
+        );
+
+        // Replace placeholder with the actual comment
+        placeholder.replaceWith(commentElement);
     }
-
-    // The user asked to see it, so don't let a keyword filter swallow it too
-    sessionFilteredAllowed.add(commentId);
-
-    const depth = parseInt(placeholder.dataset.depth || '0', 10);
-    const commentElement = buildCommentElement(
-        { ...comment, depth, children: [] },
-        profileCache,
-        currentCommentsState.reactions,
-        currentCommentsState.zaps
-    );
-
-    if (childrenContainer) commentElement.appendChild(childrenContainer);
-    placeholder.replaceWith(commentElement);
 }
 
 // Mute a user (add to mute list)
@@ -30601,7 +30505,7 @@ function getMuteIconSVG(size = 16) {
 
 // Check if content from a pubkey should be completely hidden (muted and not temporarily shown)
 function shouldHideMutedContent(pubkey) {
-    if (!currentUser) return false;
+    if (!currentUser || !muteListLoaded) return false;
     return isUserMuted(pubkey) && !shouldShowMutedContent(pubkey);
 }
 
@@ -33324,25 +33228,29 @@ function renderComments(comments, profiles, reactions, container, zaps = new Map
     });
 }
 
-// Create individual comment element (hidden behind a placeholder when the
-// author is muted). The muted decision happens after the element is built so
-// replies from other people stay visible under the placeholder.
+// Create individual comment element
 function createCommentElement(comment, profiles, reactions, zaps = new Map()) {
-    const element = buildCommentElement(comment, profiles, reactions, zaps);
+    // Check if comment is from a muted user
     if (shouldHideMutedContent(comment.pubkey)) {
-        // Filtered/reported placeholders carry data-event-id instead of
-        // data-comment-id, so set it before converting to a muted placeholder
-        element.dataset.commentId = comment.id;
-        markCommentAsMuted(element, comment.pubkey);
+        const placeholderDiv = document.createElement('div');
+        placeholderDiv.className = 'comment muted-comment-placeholder';
+        placeholderDiv.dataset.commentId = comment.id;
+        placeholderDiv.dataset.pubkey = comment.pubkey;
+        placeholderDiv.dataset.depth = Math.min(comment.depth, 3);
+        placeholderDiv.innerHTML = `
+            <div class="muted-placeholder-content muted-comment">
+                <span class="muted-icon-small">${getMuteIconSVG(14)}</span>
+                <span>Comment from muted user hidden</span>
+                <button class="unhide-muted-btn-small" onclick="unhideMutedComment('${comment.id}', '${comment.pubkey}')">
+                    Show
+                </button>
+            </div>
+        `;
+        return placeholderDiv;
     }
-    return element;
-}
 
-// Build the comment element itself
-function buildCommentElement(comment, profiles, reactions, zaps = new Map()) {
     // Check if comment matches enabled filter packs
     const filterResult = shouldFilterComment(comment.content);
-
     if (filterResult.filtered && !sessionFilteredAllowed.has(comment.id)) {
         const packNames = filterResult.packs.map(p => FILTER_PACKS[p.packId]?.name || p.packName).join(', ');
         const packIcons = filterResult.packs.map(p => FILTER_PACKS[p.packId]?.icon || '🚫').join(' ');
@@ -33808,7 +33716,9 @@ async function submitComment(parentId, parentPubkey) {
 
     try {
         const videoEventIds = [];
-        const eventId = window.location.hash.split('/')[2];
+        // On a video page the root event is in the hash; the shorts sheet sets
+        // this explicitly because the route is /shorts
+        const eventId = window.shortsCommentsEventId || window.location.hash.split('/')[2];
 
         videoEventIds.push(eventId);
 
@@ -33853,6 +33763,7 @@ async function submitComment(parentId, parentPubkey) {
 
             // Add the comment to the DOM immediately
             addCommentToDOM(signedEvent, parentId);
+            if (window.shortsCommentsEventId) noteShortCommentAdded(window.shortsCommentsEventId);
         } else {
             throw new Error('Failed to publish comment');
         }
@@ -39287,9 +39198,6 @@ async function loadLiveFeed() {
 }
 
 function createLiveStreamCard(event, liveData, profile, isEnded = false, reactions = null) {
-    // Live streams from muted accounts stay hidden everywhere this card is used
-    if (shouldHideMutedContent(event.pubkey)) return '';
-
     const displayName = profile?.name || profile?.display_name || `User ${event.pubkey.slice(0, 8)}`;
     const avatarUrl = profile?.picture || profile?.avatar || '';
     const nip05 = profile?.nip05 || '';
@@ -39385,9 +39293,6 @@ function createLiveStreamCard(event, liveData, profile, isEnded = false, reactio
 }
 
 function createScheduledStreamCard(event, liveData, profile) {
-    // Scheduled streams from muted accounts stay hidden like their live ones
-    if (shouldHideMutedContent(event.pubkey)) return '';
-
     const displayName = profile?.name || profile?.display_name || `User ${event.pubkey.slice(0, 8)}`;
     const avatarUrl = profile?.picture || profile?.avatar || '';
     const nip05 = profile?.nip05 || '';
@@ -40231,4 +40136,604 @@ function getUserColor(pubkey) {
     }
     const c = (hash & 0x00FFFFFF).toString(16).toUpperCase();
     return '#' + '00000'.substring(0, 6 - c.length) + c;
+}
+
+// ===== IMMERSIVE SHORTS (full-screen vertical swipe, mobile) =====
+// Same approach Team Soapbox uses in Ditto's /shorts feed: the browser does the
+// swiping via CSS scroll-snap, and an IntersectionObserver on the slides decides
+// which one is active (play/pause, overlays). No hand-rolled touch maths.
+
+const SHORTS_MUTE_STORAGE_KEY = 'plebsShortsMuted';
+const shortsRevealedIds = new Set();
+let shortsScrollObserver = null;
+let shortsLoadMore = null;
+let shortsPagingReady = false;
+let shortsKeyboardBound = false;
+
+function isImmersiveShortsViewport() {
+    return window.matchMedia('(max-width: 768px)').matches;
+}
+
+function shortsShouldBeMuted() {
+    return localStorage.getItem(SHORTS_MUTE_STORAGE_KEY) !== 'false';
+}
+
+function shortsMuteIcon(muted) {
+    return muted
+        ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>`
+        : `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`;
+}
+
+function teardownShortsImmersive() {
+    document.body.classList.remove('shorts-immersive');
+
+    if (shortsScrollObserver) {
+        shortsScrollObserver.disconnect();
+        shortsScrollObserver = null;
+    }
+    shortsLoadMore = null;
+    shortsPagingReady = false;
+
+    // Drop the comments sheet state so a later video page is unaffected
+    const sheet = document.getElementById('shortsCommentsSheet');
+    if (sheet) {
+        sheet.classList.remove('open');
+        sheet.setAttribute('aria-hidden', 'true');
+    }
+    window.shortsCommentsEventId = null;
+
+    document.querySelectorAll('#shortsScroll video').forEach(video => {
+        try {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+        } catch (error) { /* ignore */ }
+    });
+}
+
+function leaveShortsImmersive() {
+    navigateTo('/');
+}
+
+function toggleShortsMute() {
+    const muted = !shortsShouldBeMuted();
+    localStorage.setItem(SHORTS_MUTE_STORAGE_KEY, String(muted));
+
+    document.querySelectorAll('#shortsScroll video').forEach(video => {
+        video.muted = muted;
+    });
+
+    const btn = document.getElementById('shortsMuteBtn');
+    if (btn) {
+        btn.innerHTML = shortsMuteIcon(muted);
+        btn.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+    }
+}
+
+function shortsSlideHTML(event, profile) {
+    const videoData = parseNip71VideoEvent(event);
+    if (!videoData || !videoData.url) return '';
+
+    const title = videoData.title || '';
+    const thumbnail = videoData.thumbnail || '';
+    const displayName = profile?.name || profile?.display_name || `User ${event.pubkey.slice(0, 8)}`;
+    const avatarUrl = profile?.picture || profile?.avatar || '';
+    const reactions = reactionsCache.get(event.id) || {};
+    const likeCount = reactions.likes || 0;
+    const tags = (videoData.tags || []).slice(0, 4);
+
+    const isOwnVideo = currentUser?.pubkey === event.pubkey;
+    const needsWarning = !isOwnVideo && isVideoNSFW(event) && !shouldShowNSFW() && !shortsRevealedIds.has(event.id);
+
+    return `
+        <div class="shorts-slide" data-event-id="${event.id}" data-pubkey="${event.pubkey}">
+            <video class="shorts-video${needsWarning ? ' shorts-blurred' : ''}"
+                data-src="${escapeHtml(videoData.url)}"
+                data-hash="${escapeHtml(videoData.hash || '')}"
+                poster="${escapeHtml(thumbnail)}"
+                preload="none" loop playsinline muted
+                onclick="toggleShortsPlayback(this)"></video>
+
+            ${needsWarning ? `
+                <div class="shorts-warning">
+                    <div class="shorts-warning-badge">NSFW</div>
+                    <p>This short is marked as sensitive.</p>
+                    <button class="shorts-warning-btn" onclick="revealShortsSlide('${event.id}', this)">View anyway</button>
+                </div>
+            ` : ''}
+
+            <div class="shorts-gradient"></div>
+
+            <div class="shorts-rail">
+                <a class="shorts-avatar" href="#/profile/${event.pubkey}" aria-label="${escapeHtml(displayName)}">
+                    ${avatarUrl
+                        ? `<img src="${escapeHtml(avatarUrl)}" alt="" loading="lazy">`
+                        : `<span>${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`}
+                </a>
+                <button class="shorts-action${likeCount > 0 ? ' has-count' : ''}${reactions.userReaction === 'like' ? ' liked' : ''}" data-action="like"
+                    data-event-id="${event.id}" onclick="shortsLike('${event.id}', this)" aria-label="Like">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                    </svg>
+                    <span class="shorts-action-count">${likeCount > 0 ? formatNumber(likeCount) : ''}</span>
+                </button>
+                <button class="shorts-action" data-action="comments" data-event-id="${event.id}"
+                    onclick="openShortsComments('${event.id}', this)" aria-label="Comments">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+                    </svg>
+                    <span class="shorts-action-count"></span>
+                </button>
+                <button class="shorts-action" data-action="zap" data-event-id="${event.id}"
+                    onclick="shortsZap('${event.pubkey}', '${event.id}')" aria-label="Zap">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M7 2v11h3v9l7-12h-4l4-8z"/>
+                    </svg>
+                    <span class="shorts-action-count"></span>
+                </button>
+                <button class="shorts-action" data-action="share" data-event-id="${event.id}"
+                    onclick="shareVideo('${event.id}')" aria-label="Share">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
+                        <polyline points="16 6 12 2 8 6"/>
+                        <line x1="12" y1="2" x2="12" y2="15"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="shorts-info">
+                <a class="shorts-author" href="#/profile/${event.pubkey}">${escapeHtml(displayName)}</a>
+                ${title ? `<p class="shorts-title">${escapeHtml(title)}</p>` : ''}
+                ${tags.length ? `<div class="shorts-tags">${tags.map(tag => `<a href="#/tag/${encodeURIComponent(tag)}">#${escapeHtml(tag)}</a>`).join('')}</div>` : ''}
+            </div>
+        </div>
+    `;
+}
+
+async function loadShortsImmersive() {
+    // Desktop keeps the grid; the immersive feed is a mobile affordance
+    if (!isImmersiveShortsViewport()) {
+        navigateTo('/');
+        return;
+    }
+
+    teardownShortsImmersive();
+    currentView = 'shorts';
+    document.body.classList.add('shorts-immersive');
+
+    const mainContent = document.getElementById('mainContent');
+    const muted = shortsShouldBeMuted();
+
+    mainContent.innerHTML = `
+        <div class="shorts-view">
+            <div class="shorts-scroll" id="shortsScroll">
+                <div class="shorts-slide shorts-status-slide"><div class="spinner" style="margin: 0;"></div></div>
+            </div>
+            <div class="shorts-topbar">
+                <button class="shorts-round-btn" onclick="leaveShortsImmersive()" aria-label="Close shorts">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+                    </svg>
+                </button>
+                <span class="shorts-topbar-title">Shorts</span>
+                <button class="shorts-round-btn" id="shortsMuteBtn" onclick="toggleShortsMute()"
+                    aria-label="${muted ? 'Unmute' : 'Mute'}">${shortsMuteIcon(muted)}</button>
+            </div>
+
+            <div class="shorts-sheet" id="shortsCommentsSheet" aria-hidden="true">
+                <div class="shorts-sheet-backdrop" onclick="closeShortsComments()"></div>
+                <div class="shorts-sheet-panel" role="dialog" aria-label="Comments" aria-modal="true">
+                    <div class="shorts-sheet-handle"></div>
+                    <div class="shorts-sheet-head">
+                        <h3>Comments</h3>
+                        <div class="comments-sort-dropdown">
+                            <select id="comments-sort" onchange="handleCommentSort(this.value)">
+                                <option value="newest">Newest</option>
+                                <option value="likes">Most Likes</option>
+                                <option value="zaps">Most Zaps</option>
+                            </select>
+                        </div>
+                        <button class="shorts-round-btn" onclick="closeShortsComments()" aria-label="Close comments">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="shorts-sheet-body" id="shortsCommentsBody">
+                        <div id="shortsCommentInputHost"></div>
+                        <div id="comments-container"><div class="spinner"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    const scroll = document.getElementById('shortsScroll');
+    if (!scroll) return;
+
+    bindShortsKeyboard();
+
+    shortsScrollObserver = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+                activateShortsSlide(entry.target);
+            }
+        });
+    }, { root: scroll, threshold: 0.6 });
+
+    const seenIds = new Set();
+    let renderedCount = 0;
+
+    // Render a page of slides, then append the next page as the viewer nears
+    // the end. Keeping the DOM to a couple of pages keeps phones smooth.
+    const SHORTS_PAGE_SIZE = 10;
+    let renderBudget = SHORTS_PAGE_SIZE;
+    const queuedEvents = [];
+
+    // Reaction counts stream in behind the video paint, then patch the rail
+    const reactionQueue = new Set();
+    let reactionTimer = null;
+    const flushReactions = () => {
+        if (reactionQueue.size === 0) return;
+        const ids = Array.from(reactionQueue);
+        reactionQueue.clear();
+        loadReactionsForVideos(ids, (id, reactions) => {
+            updateShortsSlideReactions(id, reactions);
+        }).catch(() => {});
+    };
+
+    const renderSlide = (event) => {
+        const profile = profileCache.get(event.pubkey) || null;
+        const html = shortsSlideHTML(event, profile);
+        if (!html) return false;
+
+        allEvents.set(event.id, event);
+
+        if (renderedCount === 0) scroll.innerHTML = '';
+        renderedCount++;
+
+        scroll.insertAdjacentHTML('beforeend', html);
+        const slide = scroll.lastElementChild;
+        if (slide) shortsScrollObserver.observe(slide);
+
+        reactionQueue.add(event.id);
+        clearTimeout(reactionTimer);
+        reactionTimer = setTimeout(flushReactions, 300);
+
+        // Names/avatars arrive async; patch this slide when the profile loads
+        if (!profile) {
+            fetchUserProfile(event.pubkey).then(fresh => {
+                if (!fresh) return;
+                const avatar = slide.querySelector('.shorts-avatar');
+                const author = slide.querySelector('.shorts-author');
+                const displayName = fresh.name || fresh.display_name || `User ${event.pubkey.slice(0, 8)}`;
+                if (author) author.textContent = displayName;
+                const picture = fresh.picture || fresh.avatar;
+                if (avatar && picture && !avatar.querySelector('img')) {
+                    avatar.innerHTML = `<img src="${escapeHtml(picture)}" alt="" loading="lazy">`;
+                }
+            }).catch(() => {});
+        }
+
+        if (renderedCount === 1) activateShortsSlide(slide);
+        return true;
+    };
+
+    const drainQueue = () => {
+        while (renderedCount < renderBudget && queuedEvents.length > 0) {
+            const event = queuedEvents.shift();
+            if (!renderSlide(event)) {
+                // A slide that could not render doesn't use up budget
+                renderBudget++;
+            }
+        }
+    };
+
+    // activateShortsSlide calls this once the viewer is within a page of the end
+    shortsLoadMore = () => {
+        if (queuedEvents.length === 0) {
+            shortsLoadMore = null;
+            return;
+        }
+        renderBudget += SHORTS_PAGE_SIZE;
+        drainQueue();
+    };
+
+    const appendSlide = (event) => {
+        if (seenIds.has(event.id)) return;
+        if (!hasRenderableMedia(event)) return;
+        if (shouldHideMutedContent(event.pubkey)) return;
+        if (!parseNip71VideoEvent(event)) return;
+
+        seenIds.add(event.id);
+        queuedEvents.push(event);
+        drainQueue();
+    };
+
+    try {
+        await queryEvents({ kinds: [34236, 22], limit: 40 }, appendSlide);
+    } catch (error) {
+        console.warn('Failed to load shorts:', error);
+    }
+
+    drainQueue();
+    clearTimeout(reactionTimer);
+    flushReactions();
+
+    if (queuedEvents.length === 0) shortsLoadMore = null;
+    shortsPagingReady = true;
+
+    if (renderedCount === 0) {
+        scroll.innerHTML = `
+            <div class="shorts-slide shorts-status-slide">
+                <p class="shorts-empty-text">No shorts found yet.</p>
+                <button class="shorts-warning-btn" onclick="leaveShortsImmersive()">Back to feed</button>
+            </div>
+        `;
+    }
+}
+
+async function activateShortsSlide(slide) {
+    const scroll = document.getElementById('shortsScroll');
+    if (!scroll || !slide) return;
+
+    scroll.querySelectorAll('.shorts-slide').forEach(other => {
+        if (other === slide) return;
+        other.classList.remove('is-active');
+        const video = other.querySelector('video');
+        if (video) {
+            video.pause();
+            if (video.currentTime) video.currentTime = 0;
+        }
+    });
+
+    slide.classList.add('is-active');
+
+    // Counts are loaded lazily for the slide in view, then cached
+    const eventId = slide.dataset.eventId;
+    if (eventId) {
+        loadShortsCommentCount(eventId);
+        loadShortsZapCount(eventId);
+    }
+
+    const video = slide.querySelector('video');
+
+    // Warm the neighbours so a swipe starts instantly, and page in more shorts
+    // before the viewer reaches the end
+    const slides = Array.from(scroll.querySelectorAll('.shorts-slide'));
+    const index = slides.indexOf(slide);
+    if (shortsPagingReady && index >= slides.length - 3 && typeof shortsLoadMore === 'function') shortsLoadMore();
+    [slides[index - 1], slides[index + 1]].forEach(neighbour => {
+        const neighbourVideo = neighbour?.querySelector('video');
+        if (!neighbourVideo || neighbourVideo.classList.contains('shorts-blurred')) return;
+        if (!neighbourVideo.src && neighbourVideo.dataset.src) {
+            neighbourVideo.preload = 'metadata';
+            neighbourVideo.src = neighbourVideo.dataset.src;
+        }
+    });
+
+    if (!video || video.classList.contains('shorts-blurred')) return;
+    if (document.getElementById('shortsCommentsSheet')?.classList.contains('open')) return;
+
+    if (!video.src && video.dataset.src) {
+        video.src = video.dataset.src;
+    }
+
+    video.muted = shortsShouldBeMuted();
+    video.play().catch(() => { /* autoplay blocked - tap to play */ });
+}
+
+function toggleShortsPlayback(video) {
+    if (!video) return;
+    if (video.paused) {
+        video.play().catch(() => {});
+    } else {
+        video.pause();
+    }
+}
+
+function revealShortsSlide(eventId, button) {
+    shortsRevealedIds.add(eventId);
+    const slide = button.closest('.shorts-slide');
+    if (!slide) return;
+
+    const warning = slide.querySelector('.shorts-warning');
+    if (warning) warning.remove();
+
+    const video = slide.querySelector('video');
+    if (video) {
+        video.classList.remove('shorts-blurred');
+        activateShortsSlide(slide);
+    }
+}
+
+async function shortsLike(eventId, button) {
+    if (!currentUser) {
+        showLoginModal();
+        return;
+    }
+
+    // Already liked: don't publish a duplicate reaction
+    const cached = reactionsCache.get(eventId);
+    if (cached?.userReaction === 'like') {
+        updateShortsSlideReactions(eventId, cached);
+        return;
+    }
+
+    button?.classList.add('shorts-action-busy');
+    const ok = await sendReaction(eventId, '👍');
+    button?.classList.remove('shorts-action-busy');
+
+    if (!ok) {
+        showToast('Could not save your like', 'error');
+        return;
+    }
+
+    updateShortsSlideReactions(eventId, reactionsCache.get(eventId) || { likes: 1, userReaction: 'like' });
+}
+
+function shortsZap(pubkey, eventId) {
+    const npub = window.NostrTools.nip19.npubEncode(pubkey);
+    handleZap(npub, 1000, eventId);
+}
+
+// Patches a slide's rail with freshly loaded reaction counts
+function updateShortsSlideReactions(eventId, reactions) {
+    const slide = document.querySelector(`.shorts-slide[data-event-id="${eventId}"]`);
+    if (!slide) return;
+
+    const likeBtn = slide.querySelector('.shorts-action[data-action="like"]');
+    if (!likeBtn) return;
+
+    const likes = reactions?.likes || 0;
+    const countEl = likeBtn.querySelector('.shorts-action-count');
+    if (countEl) countEl.textContent = likes > 0 ? formatNumber(likes) : '';
+    likeBtn.classList.toggle('liked', reactions?.userReaction === 'like');
+    likeBtn.classList.toggle('has-count', likes > 0);
+}
+
+function setShortsCountInRail(eventId, action, count) {
+    const slide = document.querySelector(`.shorts-slide[data-event-id="${eventId}"]`);
+    const button = slide?.querySelector(`.shorts-action[data-action="${action}"]`);
+    if (!button) return;
+
+    const countEl = button.querySelector('.shorts-action-count');
+    if (countEl) countEl.textContent = count > 0 ? formatNumber(count) : '';
+    button.classList.toggle('has-count', count > 0);
+}
+
+// Comment and zap totals for shorts, fetched once per event and cached
+const shortsCommentCounts = new Map();
+const shortsCommentCountPending = new Set();
+const shortsZapTotals = new Map();
+const shortsZapPending = new Set();
+
+async function loadShortsCommentCount(eventId) {
+    if (!eventId || shortsCommentCounts.has(eventId) || shortsCommentCountPending.has(eventId)) return;
+    shortsCommentCountPending.add(eventId);
+
+    let count = 0;
+    try {
+        await new Promise((resolve) => {
+            queryEvents({ kinds: [1], '#e': [eventId], limit: 500 }, (event) => {
+                const isReply = (event.tags || []).some(tag => tag[0] === 'e' && tag[1] === eventId);
+                if (isReply) count++;
+            }, resolve);
+        });
+        shortsCommentCounts.set(eventId, count);
+        setShortsCountInRail(eventId, 'comments', count);
+    } catch (error) {
+        // A relay hiccup just means no count; the sheet still works
+    } finally {
+        shortsCommentCountPending.delete(eventId);
+    }
+}
+
+async function loadShortsZapCount(eventId) {
+    if (!eventId || shortsZapTotals.has(eventId) || shortsZapPending.has(eventId)) return;
+    shortsZapPending.add(eventId);
+
+    try {
+        const { totalZaps } = await loadZapsForVideos([eventId]);
+        shortsZapTotals.set(eventId, totalZaps);
+        setShortsCountInRail(eventId, 'zap', totalZaps);
+    } catch (error) {
+        // Ignore - the rail simply shows no zap total
+    } finally {
+        shortsZapPending.delete(eventId);
+    }
+}
+
+// The comments sheet reuses the existing comments system. submitComment reads
+// window.shortsCommentsEventId so the root event is correct while on /shorts.
+function openShortsComments(eventId, button) {
+    const sheet = document.getElementById('shortsCommentsSheet');
+    if (!sheet) return;
+
+    window.shortsCommentsEventId = eventId;
+
+    const body = document.getElementById('shortsCommentsBody');
+    if (body) body.scrollTop = 0;
+
+    const inputHost = document.getElementById('shortsCommentInputHost');
+    if (inputHost) {
+        inputHost.innerHTML = '';
+        inputHost.appendChild(createCommentInput());
+    }
+
+    const container = document.getElementById('comments-container');
+    if (container) container.innerHTML = '<div class="spinner"></div>';
+
+    sheet.classList.add('open');
+    sheet.setAttribute('aria-hidden', 'false');
+    button?.classList.add('is-active');
+
+    // Ditto pauses the short while the sheet is open, then resumes it on close
+    const activeVideo = document.querySelector('.shorts-slide.is-active video');
+    if (activeVideo && !activeVideo.paused) activeVideo.pause();
+
+    loadComments([eventId]);
+}
+
+function closeShortsComments() {
+    const sheet = document.getElementById('shortsCommentsSheet');
+    if (!sheet) return;
+
+    sheet.classList.remove('open');
+    sheet.setAttribute('aria-hidden', 'true');
+    window.shortsCommentsEventId = null;
+
+    document.querySelectorAll('.shorts-action.is-active').forEach(btn => btn.classList.remove('is-active'));
+
+    const container = document.getElementById('comments-container');
+    if (container) container.innerHTML = '';
+
+    const inputHost = document.getElementById('shortsCommentInputHost');
+    if (inputHost) inputHost.innerHTML = '';
+
+    // Resume whatever slide is still in view
+    const activeSlide = document.querySelector('.shorts-slide.is-active');
+    if (activeSlide) activateShortsSlide(activeSlide);
+}
+
+// Called by submitComment after a successful post, so the rail count updates
+function noteShortCommentAdded(eventId) {
+    if (!eventId) return;
+    const next = (shortsCommentCounts.get(eventId) || 0) + 1;
+    shortsCommentCounts.set(eventId, next);
+    setShortsCountInRail(eventId, 'comments', next);
+}
+
+function bindShortsKeyboard() {
+    if (shortsKeyboardBound) return;
+    shortsKeyboardBound = true;
+
+    window.addEventListener('keydown', (event) => {
+        if (!document.body.classList.contains('shorts-immersive')) return;
+        const scroll = document.getElementById('shortsScroll');
+        if (!scroll) return;
+
+        const sheet = document.getElementById('shortsCommentsSheet');
+        const sheetOpen = sheet?.classList.contains('open');
+
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            if (sheetOpen) {
+                closeShortsComments();
+            } else {
+                leaveShortsImmersive();
+            }
+            return;
+        }
+
+        if (sheetOpen) return;
+
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            scroll.scrollBy({
+                top: event.key === 'ArrowDown' ? scroll.clientHeight : -scroll.clientHeight,
+                behavior: 'smooth'
+            });
+        }
+    });
 }

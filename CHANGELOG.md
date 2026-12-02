@@ -1,18 +1,28 @@
-## v2.7.45 - 2026-12-03
-
-Fix: comments from muted accounts now disappear when the mute list arrives after the comments rendered — previously they stayed visible until the page was reloaded (the most visible gap)
-Fix: comment hiding keeps the replies other people left under it, and "Show" restores the comment without dropping that thread
-Fix: the mute check now covers every surface at render time, not just feeds — comments, live chat, notifications, profile grids, live/scheduled stream cards and Up Next autoplay
-Fix: mute state is no longer gated on the "list loaded" flag, so content that renders while the list is still arriving is hidden too
-Fix: the newest kind 10000 wins instead of whichever relay answered last, so a stale copy can't resurrect muted accounts
-Fix: switching accounts can't inherit the previous account's mute cache
-
 ## v2.7.43 - 2026-12-02
 
 Fix: "Don't ask again" on the NSFW and community-warning dialogs is now stored in your synced settings, so the encrypted NIP-78 copy carries it and your other devices stop asking too
 Fix: the acceptance is no longer a browser-only flag — it lands in the same payload as "Show NSFW warnings" / "Show community warnings", so the two controls can never disagree
 Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
 Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
+
+## v2.7.46 - 2026-12-03
+
+Add: the immersive Shorts rail now shows real counts — likes stream in from the reaction cache, comments are counted from replies, and zaps show the sats total, all patched into the slide without a re-render
+Add: tapping Comments opens a bottom sheet over the short with the same threaded comments, sort control, reply box and zap/like actions as the video page — the short pauses while it is open and resumes on close
+Add: liking a short reflects the existing "liked" state and refuses to publish a duplicate reaction; the like count updates from the shared reaction cache instead of guessing
+Fix: submitting a comment from the Shorts sheet publishes against the short in view instead of the empty `/shorts` route, and the rail count bumps immediately
+Fix: the comments sheet reuses one `#main-comment-input` element, so opening it twice no longer leaves duplicate IDs
+Perf: the feed renders ten slides at a time and appends the next page as the viewer nears the end, so a long Shorts timeline no longer keeps dozens of full-screen videos in the DOM
+Polish: `body.shorts-immersive` gets a viewport min-height so the immersive shell is not a zero-height page under fixed positioning
+
+## v2.7.45 - 2026-12-03
+
+Add: full-screen "Shorts" mode on phones — a vertical swipe feed at /shorts, opened from a "Full screen" button in the Shorts section; desktop keeps the existing grid
+Add: swipe paging uses CSS scroll-snap with an IntersectionObserver picking the active slide (the pattern Team Soapbox uses in Ditto's /shorts), so there is no hand-rolled touch handling
+Add: the active short autoplays (muted by default), the rest pause and rewind, neighbours preload metadata so a swipe starts instantly; tap to pause, mute button persists across sessions
+Add: per-short rail (profile, like, comments, zap, share) and title/tags overlay, plus NSFW blur with "View anyway"
+Add: keyboard support (arrows to page, Escape to close) and safe-area padding for notched phones
+Fix: leaving the route stops playback, clears the videos and restores the app header
 
 ## v2.7.44 - 2026-12-03
 

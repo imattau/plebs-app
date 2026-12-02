@@ -124,6 +124,19 @@ the artwork changes.
 `js/`. ES modules require an HTTP origin, so open the site through a static file
 server rather than `file://`.
 
+### Module layout
+
+- `js/core/` — constants (`config`), shared mutable state (`state`), helpers (`utils`)
+- `js/i18n/` — translation tables and the current-language/lookup API
+- `js/media/` — client-side video compression, frame capture and GIF previews
+- `js/nostr/` — transport wrappers, signer binding, NIP-13 PoW, NIP-71 video events,
+  drafts and view tracking
+- `js/ui/` — toast, confirmation modal, skeletons, image cache and relay status
+- `js/features/` — static pages and shared moderation checks
+
+`npm run check` runs ESLint, verifies `public/` is in sync, audits the remaining
+implicit globals, then runs the unit and Playwright smoke tests.
+
 Prefer no local setup? [Edit this project with Shakespeare](https://shakespeare.diy/clone?url=nostr%3A%2F%2Fnpub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q%2Frelay.ngit.dev%2Fplebs-app)
 in the browser and chat your way to changes.
 

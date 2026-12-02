@@ -162,8 +162,16 @@ const translations = {
         'settings.title': 'Settings',
         'settings.language': 'Language',
         'settings.languageDesc': 'Choose your preferred language',
-        'settings.saveToNostr': 'Save to Nostr',
-        'settings.saveToNostrDesc': 'Sync settings across all Plebs instances',
+        'settings.saveToNostr': 'Sync across devices',
+        'settings.saveToNostrDesc': 'Keeps your settings in an end-to-end encrypted Nostr event (NIP-78) on your own relays, so they follow you to any browser or device.',
+        'settings.syncNow': 'Sync now',
+        'settings.syncStatusIdle': 'Not synced yet.',
+        'settings.syncStatusLocal': 'Log in to sync your settings across devices.',
+        'settings.syncStatusDisabled': 'Sync is off — settings stay on this device.',
+        'settings.syncStatusSynced': 'Synced',
+        'settings.syncStatusSyncing': 'Syncing to your relays…',
+        'settings.syncStatusUnsupported': 'Your signer does not support encryption, so settings stay on this device.',
+        'settings.syncStatusError': 'Could not sync settings to Nostr.',
         'settings.darkMode': 'Dark Mode',
         'settings.darkModeDesc': 'Switch between light and dark theme',
         'settings.contentWarnings': 'Content Warning Preferences',
@@ -10016,7 +10024,7 @@ function setTheme(theme) {
     // Sync theme to Nostr if logged in
     if (currentUser && userSettings) {
         userSettings.theme = theme;
-        localStorage.setItem('plebsSettings', JSON.stringify(userSettings));
+        persistSettingsLocally(userSettings);
         if (userSettings.saveToNostr) {
             saveSettingsToNostr().catch(err => console.error('Failed to sync theme to Nostr:', err));
         }
@@ -13729,43 +13737,441 @@ const defaultSettings = {
     }
 };
 
+// ===== SETTINGS SYNC (NIP-78 app data, self-encrypted) =====
+// Settings live in localStorage for offline use, and are mirrored to an encrypted
+// NIP-78 event (kind 30078, d="plebs-settings") owned by the signed-in account so
+// they follow the user across browsers and devices.
+const SETTINGS_SYNC_KIND = 30078;
+const SETTINGS_SYNC_D_TAG = 'plebs-settings';
+const SETTINGS_SYNC_VERSION = 2;
+const SETTINGS_STORAGE_KEY = 'plebsSettings';
+const SETTINGS_UPDATED_AT_KEY = 'plebsSettingsUpdatedAt';
+// Legacy key written by an older notification-settings code path
+const SETTINGS_LEGACY_STORAGE_KEY = 'plebs_settings';
+// Bounded wait so a slow relay cannot hold up login
+const SETTINGS_SYNC_QUERY_TIMEOUT = 2500;
+
+// Only these keys travel between devices. Device-local state (last seen
+// notification timestamp, playback caches, keys) is deliberately excluded.
+const SYNCED_SETTING_KEYS = [
+    'useWotRelays',
+    'useNip65Relays',
+    'usePremiumBlossom',
+    'customBlossomServers',
+    'saveToNostr',
+    'showNSFWWarnings',
+    'showCommunityWarnings',
+    'showFollowsReportWarnings',
+    'enabledFilterPacks',
+    'customKeywordFilter',
+    'notifications',
+    'theme'
+];
+
+// idle | syncing | synced | local | disabled | error | unsupported
+let settingsSyncState = {
+    status: 'idle',
+    scheme: null,
+    updatedAt: 0,
+    message: ''
+};
+let settingsSyncInFlight = null;
+
+// --- encryption helpers -----------------------------------------------------
+
+function nip44LocalConversationKey(privateKeyHex, publicKeyHex) {
+    return window.NostrTools.nip44.v2.utils.getConversationKey(
+        hexToBytes(privateKeyHex),
+        publicKeyHex
+    );
+}
+
+function checkSignerEncryptionSupport() {
+    if (!currentUser) return { nip44: false, nip04: false };
+    if (currentUser.privateKey) return { nip44: true, nip04: true };
+    if (currentUser.nip46) return { nip44: !!nip46Connection, nip04: !!nip46Connection };
+    return {
+        nip44: !!(window.nostr && window.nostr.nip44 && window.nostr.nip44.encrypt),
+        nip04: !!(window.nostr && window.nostr.nip04 && window.nostr.nip04.encrypt)
+    };
+}
+
+// Encrypt with the active signer. Self-encryption (pubkey === recipient) keeps
+// the payload readable only to this account.
+async function encryptWithSigner(plaintext, recipientPubkey = currentUser.pubkey) {
+    const selfPubkey = currentUser.pubkey;
+    const recipient = recipientPubkey || selfPubkey;
+
+    // 1. Local key: nip44 straight from nostr-tools
+    if (currentUser.privateKey) {
+        const key = nip44LocalConversationKey(currentUser.privateKey, recipient);
+        return { content: window.NostrTools.nip44.v2.encrypt(plaintext, key), scheme: 'nip44' };
+    }
+
+    // 2. Remote signer (NIP-46): ask the bunker to encrypt
+    if (currentUser.nip46 && nip46Connection) {
+        try {
+            const result = await nip46Request('nip44_encrypt', [recipient, plaintext]);
+            return { content: result, scheme: 'nip44' };
+        } catch (error) {
+            console.warn('[Settings] nip44_encrypt unavailable, trying nip04:', error?.message);
+        }
+        try {
+            const result = await nip46Request('nip04_encrypt', [recipient, plaintext]);
+            return { content: result, scheme: 'nip04' };
+        } catch (error) {
+            console.warn('[Settings] nip04_encrypt unavailable:', error?.message);
+        }
+        throw new Error('Your remote signer does not support encryption');
+    }
+
+    // 3. Browser extension (NIP-07)
+    if (window.nostr?.nip44?.encrypt) {
+        try {
+            return { content: await window.nostr.nip44.encrypt(recipient, plaintext), scheme: 'nip44' };
+        } catch (error) {
+            console.warn('[Settings] extension nip44 failed, trying nip04:', error?.message);
+        }
+    }
+    if (window.nostr?.nip04?.encrypt) {
+        return { content: await window.nostr.nip04.encrypt(recipient, plaintext), scheme: 'nip04' };
+    }
+
+    throw new Error('Your signer does not support encryption');
+}
+
+async function decryptWithSigner(ciphertext, senderPubkey = currentUser.pubkey) {
+    const selfPubkey = currentUser.pubkey;
+    const sender = senderPubkey || selfPubkey;
+    if (!ciphertext) throw new Error('Empty payload');
+    const isNip04 = typeof ciphertext === 'string' && ciphertext.includes('?iv=');
+
+    if (currentUser.privateKey) {
+        if (isNip04) {
+            return window.NostrTools.nip04.decrypt(currentUser.privateKey, sender, ciphertext);
+        }
+        const key = nip44LocalConversationKey(currentUser.privateKey, sender);
+        return window.NostrTools.nip44.v2.decrypt(ciphertext, key);
+    }
+
+    if (currentUser.nip46 && nip46Connection) {
+        if (isNip04) {
+            return await nip46Request('nip04_decrypt', [sender, ciphertext]);
+        }
+        try {
+            return await nip46Request('nip44_decrypt', [sender, ciphertext]);
+        } catch (error) {
+            // Some signers only implement NIP-04; the payload tells us which one it is
+            return await nip46Request('nip04_decrypt', [sender, ciphertext]);
+        }
+    }
+
+    if (isNip04) {
+        if (!window.nostr?.nip04?.decrypt) throw new Error('Your signer cannot decrypt NIP-04');
+        return await window.nostr.nip04.decrypt(sender, ciphertext);
+    }
+    if (!window.nostr?.nip44?.decrypt) throw new Error('Your signer cannot decrypt NIP-44');
+    return await window.nostr.nip44.decrypt(sender, ciphertext);
+}
+
+// Generic NIP-46 request (used for nip44_encrypt/decrypt and nip04_*)
+async function nip46Request(method, params) {
+    if (!nip46Connection) {
+        throw new Error('No NIP-46 connection');
+    }
+
+    const request = {
+        id: generateRandomId(),
+        method,
+        params
+    };
+
+    const ws = await connectToRelay(nip46Connection.relay);
+    const ephemeralPrivKeyHex = nip46Connection.ephemeralPrivKey;
+
+    let encryptedContent;
+    try {
+        encryptedContent = await encryptNip44(
+            ephemeralPrivKeyHex,
+            nip46Connection.remotePubkey,
+            JSON.stringify(request)
+        );
+    } catch (e) {
+        encryptedContent = await window.NostrTools.nip04.encrypt(
+            ephemeralPrivKeyHex,
+            nip46Connection.remotePubkey,
+            JSON.stringify(request)
+        );
+    }
+
+    const requestEvent = {
+        kind: 24133,
+        pubkey: nip46Connection.ephemeralPubKey,
+        content: encryptedContent,
+        tags: [['p', nip46Connection.remotePubkey]],
+        created_at: Math.floor(Date.now() / 1000)
+    };
+
+    const signedRequestEvent = window.NostrTools.finalizeEvent(
+        requestEvent,
+        hexToBytes(ephemeralPrivKeyHex)
+    );
+
+    ws.send(JSON.stringify(['EVENT', signedRequestEvent]));
+
+    const response = await waitForNip46Response(
+        ws,
+        request.id,
+        ephemeralPrivKeyHex,
+        nip46Connection.remotePubkey
+    );
+
+    if (response.error) {
+        throw new Error(response.error);
+    }
+    return response.result;
+}
+
+// --- local persistence ------------------------------------------------------
+
+function withSettingsDefaults(settings = {}) {
+    return {
+        ...defaultSettings,
+        ...settings,
+        notifications: {
+            ...defaultSettings.notifications,
+            ...(settings.notifications || {})
+        }
+    };
+}
+
+function getLocalSettingsSnapshot() {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY) || localStorage.getItem(SETTINGS_LEGACY_STORAGE_KEY);
+    const updatedAtRaw = localStorage.getItem(SETTINGS_UPDATED_AT_KEY);
+    const updatedAt = updatedAtRaw ? Number(updatedAtRaw) || 0 : 0;
+
+    if (!raw) {
+        return { exists: false, settings: null, updatedAt };
+    }
+
+    try {
+        return { exists: true, settings: JSON.parse(raw), updatedAt };
+    } catch (error) {
+        console.warn('[Settings] Could not parse local settings:', error);
+        return { exists: false, settings: null, updatedAt };
+    }
+}
+
+function persistSettingsLocally(settings = userSettings, updatedAt = Date.now()) {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(SETTINGS_UPDATED_AT_KEY, String(updatedAt));
+    // Clean up the legacy key so old and new copies cannot diverge
+    localStorage.removeItem(SETTINGS_LEGACY_STORAGE_KEY);
+}
+
+function buildSyncedSettingsSnapshot() {
+    const snapshot = {};
+    SYNCED_SETTING_KEYS.forEach(key => {
+        if (key === 'theme') {
+            snapshot.theme = userSettings.theme || document.documentElement.getAttribute('data-theme') || null;
+            return;
+        }
+        if (userSettings[key] !== undefined) {
+            snapshot[key] = userSettings[key];
+        }
+    });
+    return snapshot;
+}
+
+// --- event payloads ---------------------------------------------------------
+
+function normalizeSettingsPayload(raw, event) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    // Format written by this version: { v, updatedAt, settings }
+    if (raw.settings && typeof raw.settings === 'object') {
+        return {
+            settings: raw.settings,
+            updatedAt: Number(raw.updatedAt) || (event?.created_at ? event.created_at * 1000 : 0)
+        };
+    }
+
+    // Legacy format: the settings object was stored as plaintext JSON
+    return {
+        settings: raw,
+        updatedAt: event?.created_at ? event.created_at * 1000 : 0
+    };
+}
+
+// Settings must be discoverable regardless of relay mode (defaults, WoT or
+// NIP-65), so read/write them on a stable superset.
+function getSettingsSyncRelays() {
+    return Array.from(new Set([
+        ...APP_RELAY_URLS,
+        ...RELAY_URLS,
+        ...WOT_RELAY_URLS,
+        ...PUBLISH_ONLY_RELAYS
+    ]));
+}
+
+async function fetchLatestSettingsEvent() {
+    if (!currentUser) return null;
+
+    const filter = {
+        kinds: [SETTINGS_SYNC_KIND],
+        authors: [currentUser.pubkey],
+        '#d': [SETTINGS_SYNC_D_TAG],
+        limit: 1
+    };
+
+    try {
+        const events = await queryEvents(filter, {
+            relays: getSettingsSyncRelays(),
+            timeout: SETTINGS_SYNC_QUERY_TIMEOUT
+        });
+        if (!Array.isArray(events)) return null;
+        return events.reduce((newest, event) =>
+            (!newest || (event.created_at || 0) > (newest.created_at || 0)) ? event : newest, null);
+    } catch (error) {
+        console.warn('[Settings] Relay query failed:', error?.message);
+        return null;
+    }
+}
+
+// --- sync status ------------------------------------------------------------
+
+function setSettingsSyncState(status, { scheme = settingsSyncState.scheme, updatedAt = settingsSyncState.updatedAt, message = '' } = {}) {
+    settingsSyncState = { status, scheme, updatedAt, message };
+    renderSettingsSyncStatus();
+}
+
+function describeSettingsSyncScheme(scheme) {
+    if (scheme === 'nip44') return 'encrypted (NIP-44)';
+    if (scheme === 'nip04') return 'encrypted (NIP-04)';
+    if (scheme === 'legacy') return 'stored unencrypted (legacy)';
+    return 'not synced yet';
+}
+
+function formatRelativeTime(timestamp) {
+    if (!timestamp) return '';
+    const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+    if (seconds < 60) return 'just now';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} h ago`;
+    const days = Math.round(hours / 24);
+    return `${days} d ago`;
+}
+
+function renderSettingsSyncStatus() {
+    const statusEl = document.getElementById('settingsSyncStatus');
+    if (!statusEl) return;
+
+    if (!currentUser) {
+        statusEl.dataset.state = 'local';
+        statusEl.textContent = t('settings.syncStatusLocal');
+        return;
+    }
+
+    if (!userSettings.saveToNostr) {
+        statusEl.dataset.state = 'disabled';
+        statusEl.textContent = t('settings.syncStatusDisabled');
+        return;
+    }
+
+    const when = settingsSyncState.updatedAt ? ` · ${formatRelativeTime(settingsSyncState.updatedAt)}` : '';
+
+    switch (settingsSyncState.status) {
+        case 'syncing':
+            statusEl.dataset.state = 'syncing';
+            statusEl.textContent = t('settings.syncStatusSyncing');
+            break;
+        case 'synced':
+            statusEl.dataset.state = 'synced';
+            statusEl.textContent = `${t('settings.syncStatusSynced')} · ${describeSettingsSyncScheme(settingsSyncState.scheme)}${when}`;
+            break;
+        case 'error':
+            statusEl.dataset.state = 'error';
+            statusEl.textContent = settingsSyncState.message || t('settings.syncStatusError');
+            break;
+        case 'unsupported':
+            statusEl.dataset.state = 'error';
+            statusEl.textContent = settingsSyncState.message || t('settings.syncStatusUnsupported');
+            break;
+        case 'local':
+            statusEl.dataset.state = 'local';
+            statusEl.textContent = `${t('settings.syncStatusLocal')}${when}`;
+            break;
+        default:
+            statusEl.dataset.state = 'idle';
+            statusEl.textContent = settingsSyncState.updatedAt
+                ? `${t('settings.syncStatusSynced')} · ${describeSettingsSyncScheme(settingsSyncState.scheme)}${when}`
+                : t('settings.syncStatusIdle');
+    }
+}
+
+// --- public API -------------------------------------------------------------
+
 // Initialize settings after login
 async function initializeSettings() {
     if (isInitializingSettings) return;
     isInitializingSettings = true;
 
     try {
-        // Try to load from Nostr if user is logged in
-        if (currentUser) {
-            const nostrSettings = await loadSettingsFromNostr();
-            if (nostrSettings) {
-                // Deep merge with defaults to ensure all fields exist (especially nested notifications)
-                userSettings = {
-                    ...defaultSettings,
-                    ...nostrSettings,
-                    notifications: { ...defaultSettings.notifications, ...(nostrSettings.notifications || {}) }
-                };
-                applySettings();
-                return;
-            }
+        const local = getLocalSettingsSnapshot();
+
+        // Apply local settings first so the UI is correct even if the network is slow
+        if (local.exists && local.settings) {
+            userSettings = withSettingsDefaults(local.settings);
+            applySettings();
         }
 
-        // Fall back to localStorage
-        const savedSettings = localStorage.getItem('plebsSettings');
-        if (savedSettings) {
-            try {
-                const parsed = JSON.parse(savedSettings);
-                // Deep merge with defaults to ensure all fields exist (especially nested notifications)
-                userSettings = {
-                    ...defaultSettings,
-                    ...parsed,
-                    notifications: { ...defaultSettings.notifications, ...(parsed.notifications || {}) }
-                };
-                applySettings();
-            } catch (e) {
-                console.error('Failed to parse saved settings:', e);
-            }
+        if (!currentUser) {
+            setSettingsSyncState('local', { updatedAt: local.updatedAt });
+            return;
         }
+
+        // "Sync across devices" off means no relay traffic at all
+        if (!userSettings.saveToNostr) {
+            setSettingsSyncState('disabled', { updatedAt: local.updatedAt });
+            return;
+        }
+
+        setSettingsSyncState('syncing');
+        const remote = await loadSettingsFromNostr();
+
+        if (remote && remote.updatedAt > local.updatedAt) {
+            // Another device has newer settings - adopt them
+            userSettings = withSettingsDefaults(remote.settings);
+            persistSettingsLocally(userSettings, remote.updatedAt);
+            applySettings();
+            setSettingsSyncState('synced', { scheme: remote.scheme, updatedAt: remote.updatedAt });
+
+            // Migrate legacy plaintext events to the encrypted format
+            if (remote.scheme === 'legacy' && userSettings.saveToNostr) {
+                saveSettingsToNostr({ silent: true, force: true })
+                    .catch(error => console.warn('[Settings] Migration to encrypted sync failed:', error));
+            }
+            return;
+        }
+
+        if (local.exists) {
+            setSettingsSyncState(remote ? 'synced' : 'local', {
+                updatedAt: Math.max(local.updatedAt, remote?.updatedAt || 0),
+                scheme: remote?.scheme || null
+            });
+        }
+
+        // Local is newer (or there is nothing stored yet) - publish it
+        if (userSettings.saveToNostr && (!remote || local.updatedAt > remote.updatedAt)) {
+            await saveSettingsToNostr({ silent: true });
+        } else if (remote) {
+            setSettingsSyncState('synced', { scheme: remote.scheme, updatedAt: remote.updatedAt });
+        }
+    } catch (error) {
+        console.error('[Settings] Initialization failed:', error);
+        setSettingsSyncState('error', { message: 'Could not load settings from Nostr.' });
     } finally {
         isInitializingSettings = false;
     }
@@ -13776,53 +14182,162 @@ async function loadSettingsFromNostr() {
     if (!currentUser) return null;
 
     try {
-        const filter = {
-            kinds: [30078],
-            authors: [currentUser.pubkey],
-            '#d': ['plebs-settings'],
-            limit: 1
-        };
+        const event = await fetchLatestSettingsEvent();
+        if (!event) return null;
 
-        let settings = null;
-        await new Promise((resolve) => {
-            queryEvents(filter, (event) => {
-                try {
-                    settings = JSON.parse(event.content);
-                } catch (e) {
-                    console.error('Failed to parse Nostr settings:', e);
-                }
-            }, resolve);
-        });
+        let payload = null;
+        // Report the scheme the event actually used (tag first, then sniff the ciphertext)
+        const encryptedTag = (event.tags || []).find(tag => tag[0] === 'encrypted')?.[1];
+        let scheme = encryptedTag || (String(event.content).includes('?iv=') ? 'nip04' : 'nip44');
 
-        return settings;
+        try {
+            const plaintext = await decryptWithSigner(event.content, event.pubkey);
+            payload = normalizeSettingsPayload(JSON.parse(plaintext), event);
+        } catch (decryptError) {
+            // Older builds published plaintext JSON; accept it once so the data
+            // can be migrated instead of being lost.
+            try {
+                payload = normalizeSettingsPayload(JSON.parse(event.content), event);
+                if (payload) scheme = 'legacy';
+            } catch (parseError) {
+                console.warn('[Settings] Could not read the stored settings event:', decryptError?.message);
+                return null;
+            }
+        }
+
+        if (!payload) return null;
+        return { ...payload, scheme, event };
     } catch (error) {
         console.error('Failed to load settings from Nostr:', error);
         return null;
     }
 }
 
-// Save settings to Nostr
-async function saveSettingsToNostr() {
+// Save settings to Nostr (encrypted)
+async function saveSettingsToNostr({ silent = true, force = false } = {}) {
     if (!currentUser) return false;
+    if (!force && !userSettings.saveToNostr) return false;
+    if (settingsSyncInFlight) return settingsSyncInFlight;
 
-    try {
-        const settingsEvent = {
-            kind: 30078,
-            tags: [
-                ['d', 'plebs-settings'],
-                ['title', 'Plebs App Settings'],
-                ['client', 'Plebs']
-            ],
-            content: JSON.stringify(userSettings),
-            created_at: Math.floor(Date.now() / 1000)
+    settingsSyncInFlight = (async () => {
+        const updatedAt = Date.now();
+        const payload = {
+            v: SETTINGS_SYNC_VERSION,
+            updatedAt,
+            settings: buildSyncedSettingsSnapshot()
         };
 
-        const signedEvent = await signEvent(settingsEvent);
-        return await publishEvent(signedEvent);
-    } catch (error) {
-        console.error('Failed to save settings to Nostr:', error);
-        return false;
+        try {
+            const support = checkSignerEncryptionSupport();
+            if (!support.nip44 && !support.nip04) {
+                setSettingsSyncState('unsupported', {
+                    message: currentUser.nip46
+                        ? 'Your remote signer does not support encryption — settings stay on this device.'
+                        : 'Your browser extension does not support encryption — settings stay on this device.'
+                });
+                return false;
+            }
+
+            setSettingsSyncState('syncing');
+            const { content, scheme } = await encryptWithSigner(JSON.stringify(payload));
+
+            const settingsEvent = {
+                kind: SETTINGS_SYNC_KIND,
+                tags: [
+                    ['d', SETTINGS_SYNC_D_TAG],
+                    ['title', 'Plebs settings'],
+                    ['client', 'Plebs'],
+                    ['encrypted', scheme]
+                ],
+                content,
+                created_at: Math.floor(Date.now() / 1000)
+            };
+
+            const signedEvent = await signEvent(settingsEvent);
+            const result = await PlebsNostr.publish(signedEvent, { relays: getSettingsSyncRelays() });
+
+            if (!result || !result.ok) {
+                setSettingsSyncState('error', {
+                    message: 'Settings saved on this device, but no relay accepted them.'
+                });
+                return false;
+            }
+
+            persistSettingsLocally(userSettings, updatedAt);
+            setSettingsSyncState('synced', { scheme, updatedAt });
+
+            if (!silent) {
+                showToast('Settings synced to Nostr', 'success');
+            }
+            return true;
+        } catch (error) {
+            console.error('Failed to save settings to Nostr:', error);
+            setSettingsSyncState('error', {
+                message: error?.message?.includes('encryption')
+                    ? 'Your signer could not encrypt the settings, so they stay on this device.'
+                    : 'Could not sync settings to Nostr. They are saved on this device.'
+            });
+            return false;
+        } finally {
+            settingsSyncInFlight = null;
+        }
+    })();
+
+    return settingsSyncInFlight;
+}
+
+// Manual "Sync now" button
+async function syncSettingsNow() {
+    if (!currentUser) {
+        await ensureLoggedIn();
+        return;
     }
+
+    if (!userSettings.saveToNostr) {
+        showToast('Turn on "Sync across devices" first', 'warning');
+        return;
+    }
+
+    setSettingsSyncState('syncing');
+    const remote = await loadSettingsFromNostr();
+    const local = getLocalSettingsSnapshot();
+
+    if (remote && remote.updatedAt > local.updatedAt) {
+        userSettings = withSettingsDefaults(remote.settings);
+        persistSettingsLocally(userSettings, remote.updatedAt);
+        applySettings();
+        setSettingsSyncState('synced', { scheme: remote.scheme, updatedAt: remote.updatedAt });
+        showSettingsModalContent();
+        showToast('Settings restored from Nostr', 'success');
+        return;
+    }
+
+    const saved = await saveSettingsToNostr({ silent: false });
+    if (!saved) {
+        setSettingsSyncState(settingsSyncState.status === 'syncing' ? 'error' : settingsSyncState.status);
+    }
+}
+
+// Toggling "Sync across devices" takes effect immediately
+async function handleSettingsSyncToggle() {
+    const checkbox = document.getElementById('saveToNostr');
+    if (!checkbox) return;
+
+    userSettings.saveToNostr = checkbox.checked;
+    persistSettingsLocally(userSettings);
+
+    if (!currentUser) {
+        setSettingsSyncState('local');
+        return;
+    }
+
+    if (!checkbox.checked) {
+        setSettingsSyncState('disabled');
+        showToast('Settings will stay on this device', 'info');
+        return;
+    }
+
+    await saveSettingsToNostr({ silent: false, force: true });
 }
 
 // ===== NIP-65 relay list (kind 10002) =====
@@ -14139,6 +14654,9 @@ function showSettingsModalContent() {
     // Load muted users list
     loadMutedUsersList('settingsMutedUsersList', 'hideSettingsModal');
 
+    // Reflect the current sync state (encrypted mirror)
+    renderSettingsSyncStatus();
+
     document.getElementById('settingsModal').classList.add('active');
 }
 
@@ -14246,8 +14764,6 @@ async function saveSettings() {
         localStorage.setItem('allowCommunityWarning', 'true');
     }
 
-    localStorage.setItem('plebsSettings', JSON.stringify(userSettings));
-
     // Make sure the NIP-65 relay list is loaded before relays are swapped
     let nip65Note = '';
     if (userSettings.useNip65Relays && currentUser) {
@@ -14260,15 +14776,19 @@ async function saveSettings() {
             : ' No NIP-65 relay list found for your account yet.';
     }
 
+    // Persist locally (also stamps the sync timestamp) before contacting relays
+    persistSettingsLocally(userSettings);
+
     if (userSettings.saveToNostr && currentUser) {
-        const saved = await saveSettingsToNostr();
+        const saved = await saveSettingsToNostr({ silent: true });
         if (saved) {
-            showToast('Settings saved successfully!' + nip65Note, 'success');
+            showToast('Settings saved and synced to Nostr' + nip65Note, 'success');
         } else {
-            showToast('Settings saved locally. Could not save to Nostr.', 'warning');
+            showToast('Settings saved on this device. Nostr sync failed.', 'warning');
         }
     } else {
-        showToast('Settings saved locally!' + nip65Note, 'success');
+        setSettingsSyncState(currentUser ? 'disabled' : 'local');
+        showToast('Settings saved on this device' + nip65Note, 'success');
     }
 
     applySettings();
@@ -14282,24 +14802,17 @@ function resetSettings() {
         'Reset Settings',
         'Are you sure you want to reset all settings to defaults?',
         () => {
-            userSettings = {
-                useWotRelays: false,
-                useNip65Relays: false,
-                usePremiumBlossom: false,
-                customBlossomServers: [],
-                saveToNostr: true,
-                showNSFWWarnings: true,
-                showCommunityWarnings: true,
-                showFollowsReportWarnings: true,
-                enabledFilterPacks: [],
-                customKeywordFilter: []
-            };
+            userSettings = withSettingsDefaults({
+                saveToNostr: true
+            });
 
             // Clear filter packs
             enabledFilterPacks.clear();
             localStorage.removeItem('plebsFilterPacks');
 
-            localStorage.removeItem('plebsSettings');
+            // Stamp a fresh timestamp so other devices adopt the reset instead
+            // of restoring their older copy on next sync
+            persistSettingsLocally(userSettings, Date.now());
 
             // Reset warning preferences to show warnings (remove allow flags)
             localStorage.removeItem('allowNSFW');
@@ -14308,6 +14821,11 @@ function resetSettings() {
 
             applySettings();
             showSettingsModal();
+
+            if (currentUser && userSettings.saveToNostr) {
+                saveSettingsToNostr({ silent: true })
+                    .catch(err => console.error('Failed to sync reset settings:', err));
+            }
 
             showToast('Settings reset to defaults!', 'success');
         },
@@ -15371,12 +15889,13 @@ async function updateNotificationSetting(setting, enabled) {
 
     userSettings.notifications[setting] = enabled;
 
-    // Save to localStorage immediately
-    localStorage.setItem('plebs_settings', JSON.stringify(userSettings));
+    // Save locally, then to Nostr when sync is enabled
+    persistSettingsLocally(userSettings);
 
-    // Save to Nostr in background
-    if (currentUser) {
+    if (currentUser && userSettings.saveToNostr) {
         saveSettingsToNostr().catch(err => console.error('Failed to sync notification settings to Nostr:', err));
+    } else {
+        setSettingsSyncState(currentUser ? 'disabled' : 'local');
     }
 }
 
@@ -15468,13 +15987,10 @@ function markNotificationsViewed() {
     localStorage.setItem(STORAGE_KEYS.lastNotificationView, timestamp.toString());
     updateNotificationBadge(0);
 
-    // Sync to Nostr if logged in
-    if (currentUser && userSettings) {
+    // The last-seen marker is per device on purpose: syncing it would clear the
+    // badge on another device before the user has seen those notifications.
+    if (userSettings) {
         userSettings.lastNotificationView = timestamp;
-        localStorage.setItem('plebsSettings', JSON.stringify(userSettings));
-        if (userSettings.saveToNostr) {
-            saveSettingsToNostr().catch(err => console.error('Failed to sync notification view to Nostr:', err));
-        }
     }
 }
 

@@ -51,7 +51,10 @@ Plebs is a decentralized video platform built on the [Nostr](https://github.com/
 - **Dark/Light Mode** - Choose your preferred theme
 - **Custom Blossom Servers** - Add your own upload servers
 - **Premium Blossom Server** - Optional NostrMedia.com integration
-- **Settings Sync** - Save preferences to Nostr across devices
+- **Settings Sync** - Preferences are mirrored to your relays as an end-to-end encrypted
+  NIP-78 event (kind 30078, `d=plebs-settings`), so they follow your Nostr key across
+  browsers and devices. Encryption uses NIP-44 via your signer (NIP-04 fallback); turn the
+  toggle off and nothing leaves the browser
 
 ### Discovery
 - **Trending Videos** - Popular content from today or this week with carousel

@@ -4193,6 +4193,7 @@ nostr-zap {
     /* Wizard / import dialog controls */
     .wizard-actions .btn-secondary,
     .wizard-actions .upload-btn,
+    .settings-sync-btn,
     .import-advanced summary {
         min-height: 44px;
         display: flex;
@@ -6400,6 +6401,77 @@ a.logo:focus-visible {
     font-size: 0.75rem;
     color: var(--text-secondary);
     margin-top: 0.25rem;
+}
+
+/* Settings sync status (encrypted NIP-78 mirror) */
+.settings-sync-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.settings-sync-status {
+    flex: 1;
+    min-width: 12rem;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.settings-sync-status::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 0.4rem;
+    vertical-align: middle;
+    background: var(--border);
+}
+
+.settings-sync-status[data-state="synced"] {
+    color: var(--success-color, #4CAF50);
+}
+
+.settings-sync-status[data-state="synced"]::before {
+    background: var(--success-color, #4CAF50);
+}
+
+.settings-sync-status[data-state="syncing"]::before {
+    background: var(--accent);
+    animation: pulse-dot 1s ease-in-out infinite;
+}
+
+.settings-sync-status[data-state="error"] {
+    color: var(--error-color, #f44336);
+}
+
+.settings-sync-status[data-state="error"]::before {
+    background: var(--error-color, #f44336);
+}
+
+.settings-sync-status[data-state="disabled"]::before,
+.settings-sync-status[data-state="local"]::before {
+    background: var(--warning-color, #ff9800);
+}
+
+.settings-sync-btn {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.8rem;
+}
+
+@keyframes pulse-dot {
+
+    0%,
+    100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.25;
+    }
 }
 
 /* Profile Preview in Signup */

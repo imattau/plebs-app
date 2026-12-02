@@ -1,1 +1,1 @@
-../../vendor/nostrify.js
+./../../vendor/nostrify.js

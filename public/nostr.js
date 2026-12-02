@@ -1,1 +1,1 @@
-../nostr.js
+./../nostr.js

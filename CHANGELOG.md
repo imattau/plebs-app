@@ -1,3 +1,16 @@
+## v2.7.40 - 2026-12-02
+
+Add: settings sync is now end-to-end encrypted — a self-encrypted NIP-78 event (kind 30078, d="plebs-settings") replaces the plaintext one, using NIP-44 via your signer (NIP-04 fallback, local key / NIP-07 / NIP-46 all supported)
+Add: settings merge across devices by timestamp, so the newest change wins instead of a blind overwrite; a fresh browser adopts the encrypted copy on login
+Add: legacy plaintext settings events are read once and re-published encrypted
+Add: "Sync across devices" toggle with a live status line ("Synced · encrypted (NIP-44) · 2 min ago") and a Sync now button
+Add: settings are read/written on a stable relay set (defaults + current read relays + WoT + publish-only) so sync survives switching to WoT or NIP-65 relays
+Fix: "Sync across devices" off now means no relay traffic at all — everything stays in the local cache
+Fix: notification settings were written to a mismatched localStorage key (plebs_settings)
+Fix: "Reset to defaults" stamps a new sync timestamp so other devices adopt the reset
+Fix: the last-seen notification marker stays per device instead of syncing
+Fix: public/nostr.js and public/vendor/nostrify.js were committed as text files containing their link paths, so the built site shipped an 11-byte script and failed with "PlebsNostr is not defined"
+
 ## v2.7.39 - 2026-12-02
 
 Add: Nostr networking moved to Team Soapbox's Nostrify (`NPool`/`NRelay1`) with vendored bundle, automatic reconnect/resubscribe and per-relay publish OKs

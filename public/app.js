@@ -53,6 +53,11 @@ import {
     SETTINGS_SYNC_KIND, SETTINGS_SYNC_D_TAG, SETTINGS_SYNC_VERSION, SETTINGS_STORAGE_KEY,
     SETTINGS_UPDATED_AT_KEY, SETTINGS_LEGACY_STORAGE_KEY, SETTINGS_SYNC_QUERY_TIMEOUT, SYNCED_SETTING_KEYS,
 } from './js/core/config.js';
+import {
+    allEvents, boostsCache, currentUser, pendingViewRequests, profileCache, reactionsCache,
+    setCurrentUser, setUserSettings, userSettings,
+    videoCoordinateIndex, videoEventLinks, videoLinkIndex, videoViewsCache,
+} from './js/core/state.js';
 import { cancelConfirmModal, showConfirmModal } from './js/ui/confirm-modal.js';
 import { cacheLoadedImage, fetchAndCacheImage, getCachedImageUrl, isCrossOrigin } from './js/ui/image-cache.js';
 import { createRelayStatusIndicator, updateRelayStatusIndicator } from './js/ui/relay-status.js';
@@ -78,7 +83,7 @@ let activeWebTorrentSession = null;
 let currentWebTorrentAbort = null;
 
 // Global state
-let currentUser = null;
+
 let loginCheckPromise = null; // Promise that resolves when initial login check is complete
 // Action to resume after a successful login (e.g. reopening the import dialog)
 let pendingAfterLoginAction = null;
@@ -147,9 +152,6 @@ const uploadState = {
 let nextVideoData = null;
 let autoPlayCountdownTimer = null;
 
-let allEvents = new Map();
-let profileCache = new Map();
-let reactionsCache = new Map();
 let nip05ValidationCache = new Map();
 let imageValidationCache = new Map();
 // Cache profile validation results per pubkey: { isSuspicious: boolean, avatarValid: boolean, nip05Valid: boolean }
@@ -160,7 +162,6 @@ let sessionNSFWAllowed = false;
 let sessionRatioedAllowed = new Set();
 let currentTrendingPeriod = 'week';
 let isInitializingSettings = false;
-let boostsCache = new Map();
 
 // Image asset cache for thumbnails and preview GIFs
 // Stores loaded images as blob URLs to avoid refetching when same video appears in multiple grids
@@ -473,12 +474,12 @@ const liveStreamState = {
 // Draft storage key
 
 // Map to link kind 1 events to their NIP-71 counterparts
-let videoEventLinks = new Map(); // Maps kind 1 event ID to kind 21/22 event ID and vice versa
+ // Maps kind 1 event ID to kind 21/22 event ID and vice versa
 
 // Address/d-tag index for linked video events. Keeps getAllLinkedEventIds()
 // O(1) instead of scanning every cached event on every call.
-const videoLinkIndex = new Map(); // `${pubkey}:${d}` -> Set<eventId>
-const videoCoordinateIndex = new Map(); // `${kind}:${pubkey}:${d}` -> eventId
+ // `${pubkey}:${d}` -> Set<eventId>
+ // `${kind}:${pubkey}:${d}` -> eventId
 
 function getVideoLinkKeys(event) {
     const keys = [];
@@ -536,9 +537,9 @@ function indexVideoLink(event) {
  // 4 minutes in ms - send updates before timeout
 
 // Cache for video view counts with TTL
-const videoViewsCache = new Map(); // eventId -> { count, timestamp }
+ // eventId -> { count, timestamp }
  // 5 minute TTL for view counts
-const pendingViewRequests = new Map(); // eventId -> Promise (track in-flight requests)
+ // eventId -> Promise (track in-flight requests)
 
 // Helper to get cached view count (respects TTL)
 function getCachedViewCount(eventId) {
@@ -557,26 +558,6 @@ function setCachedViewCount(eventId, count) {
 }
 
 // Settings management
-let userSettings = {
-    useWotRelays: false,
-    useNip65Relays: false,
-    usePremiumBlossom: false,
-    customBlossomServers: [],
-    saveToNostr: true,
-    showNSFWWarnings: true,
-    showCommunityWarnings: true,
-    showFollowsReportWarnings: true,
-    enabledFilterPacks: [],
-    customKeywordFilter: [],
-    // Notification settings
-    notifications: {
-        reactions: true,
-        replies: true,
-        zaps: true,
-        chatMentions: true,
-        newFollowers: true
-    }
-};
 
 // ===== CONTENT FILTER PACKS =====
 // Each pack contains keywords that will hide content matching them
@@ -2864,7 +2845,7 @@ async function checkStoredLogin() {
                 if (window.nostr) {
                     window.nostr.getPublicKey().then(pubkey => {
                         if (pubkey === storedPubkey) {
-                            currentUser = { pubkey };
+                            setCurrentUser({ pubkey });
                             onUserLoggedIn().then(resolve);
                         } else {
                             resolve();
@@ -2881,7 +2862,7 @@ async function checkStoredLogin() {
                 const storedKey = localStorage.getItem(STORAGE_KEYS.privateKey);
                 if (storedKey) {
                     const pubkey = getPublicKeyFromPrivate(storedKey);
-                    currentUser = { pubkey, privateKey: storedKey };
+                    setCurrentUser({ pubkey, privateKey: storedKey });
                     onUserLoggedIn().then(resolve);
                 } else {
                     resolve();
@@ -2906,7 +2887,7 @@ function clearStoredLogin() {
     Object.values(STORAGE_KEYS).forEach(key => {
         localStorage.removeItem(key);
     });
-    currentUser = null;
+    setCurrentUser(null);
     // Drop the relay list that belonged to the account that just logged out
     nip65RelayList = { read: [], write: [] };
     nip65RelaysLoadedFor = null;
@@ -3167,7 +3148,7 @@ async function loginWithExtension() {
     try {
         const pubkey = await window.nostr.getPublicKey();
 
-        currentUser = { pubkey };
+        setCurrentUser({ pubkey });
 
         // Store login method
         localStorage.setItem(STORAGE_KEYS.loginMethod, 'extension');
@@ -3455,7 +3436,7 @@ async function handleNostrConnectSuccess(ws, ephemeralPrivKey, ephemeralPubKey, 
         if (pubkeyResponse.result) {
             const userPubkey = pubkeyResponse.result;
 
-            currentUser = { pubkey: userPubkey, nip46: true };
+            setCurrentUser({ pubkey: userPubkey, nip46: true });
             nip46Connection = {
                 relay: relay,
                 remotePubkey,
@@ -3777,7 +3758,7 @@ async function connectWithBunker() {
                             approved = true;
                             const userPubkey = pubkeyResponse.result;
 
-                            currentUser = { pubkey: userPubkey, nip46: true };
+                            setCurrentUser({ pubkey: userPubkey, nip46: true });
                             nip46Connection = {
                                 relay,
                                 remotePubkey,
@@ -3848,7 +3829,7 @@ async function connectWithBunker() {
             if (pubkeyResponse.result) {
                 const userPubkey = pubkeyResponse.result;
 
-                currentUser = { pubkey: userPubkey, nip46: true };
+                setCurrentUser({ pubkey: userPubkey, nip46: true });
                 nip46Connection = {
                     relay,
                     remotePubkey,
@@ -3950,7 +3931,7 @@ async function loginWithPrivateKey() {
             throw new Error('Invalid private key format');
         }
 
-        currentUser = { pubkey: publicKey, privateKey: bytesToHex(privateKey) };
+        setCurrentUser({ pubkey: publicKey, privateKey: bytesToHex(privateKey) });
 
         // Store login info
         localStorage.setItem(STORAGE_KEYS.loginMethod, 'privateKey');
@@ -4428,10 +4409,10 @@ function finishAccountCreation() {
     }
 
     // Log the user in
-    currentUser = {
+    setCurrentUser({
         pubkey: generatedKeys.publicKey,
         privateKey: bytesToHex(generatedKeys.privateKey)
-    };
+    });
 
     localStorage.setItem(STORAGE_KEYS.loginMethod, 'privateKey');
     localStorage.setItem(STORAGE_KEYS.publicKey, generatedKeys.publicKey);
@@ -5187,7 +5168,7 @@ async function reconnectNip46(bunkerUrl, secretData) {
         const response = await waitForNip46Response(ws, getPubkeyRequest.id, ephemeralPrivKeyHex, remotePubkey);
 
         if (response.result) {
-            currentUser = { pubkey: response.result, nip46: true };
+            setCurrentUser({ pubkey: response.result, nip46: true });
             nip46Connection = {
                 relay,
                 remotePubkey,
@@ -5619,7 +5600,7 @@ async function initializeSettings() {
 
         // Apply local settings first so the UI is correct even if the network is slow
         if (local.exists && local.settings) {
-            userSettings = withSettingsDefaults(local.settings);
+            setUserSettings(withSettingsDefaults(local.settings));
             // Before applySettings() clears them, fold any browser-only
             // "don't ask again" flags into the settings so they sync
             migrateLegacyWarningChoices();
@@ -5642,7 +5623,7 @@ async function initializeSettings() {
 
         if (remote && remote.updatedAt > local.updatedAt) {
             // Another device has newer settings - adopt them
-            userSettings = withSettingsDefaults(remote.settings);
+            setUserSettings(withSettingsDefaults(remote.settings));
             persistSettingsLocally(userSettings, remote.updatedAt);
             applySettings();
             setSettingsSyncState('synced', { scheme: remote.scheme, updatedAt: remote.updatedAt });
@@ -5802,7 +5783,7 @@ async function syncSettingsNow() {
     const local = getLocalSettingsSnapshot();
 
     if (remote && remote.updatedAt > local.updatedAt) {
-        userSettings = withSettingsDefaults(remote.settings);
+        setUserSettings(withSettingsDefaults(remote.settings));
         persistSettingsLocally(userSettings, remote.updatedAt);
         applySettings();
         setSettingsSyncState('synced', { scheme: remote.scheme, updatedAt: remote.updatedAt });
@@ -6339,9 +6320,9 @@ function resetSettings() {
         'Reset Settings',
         'Are you sure you want to reset all settings to defaults?',
         () => {
-            userSettings = withSettingsDefaults({
+            setUserSettings(withSettingsDefaults({
                 saveToNostr: true
-            });
+            }));
 
             // Clear filter packs
             enabledFilterPacks.clear();
@@ -31038,7 +31019,7 @@ exposeLegacyGlobals({
     toggleSidebar, toggleUserMenu, toggleWotRelays, updateEmbedCode, updateNotificationSetting, videoEventLinks,
     viewOwnProfile,
 }, {
-    currentUser: { get: () => currentUser, set: (value) => { currentUser = value; } },
+    currentUser: { get: () => currentUser, set: (value) => { setCurrentUser(value); } },
 });
 
 // ===== IMMERSIVE SHORTS (full-screen vertical swipe, mobile) =====

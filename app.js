@@ -40158,6 +40158,8 @@ let shortsScrollObserver = null;
 let shortsLoadMore = null;
 let shortsPagingReady = false;
 let shortsPendingFocusId = null;
+let shortsResizeHandler = null;
+let shortsLockedWidth = 0;
 let shortsKeyboardBound = false;
 
 function isImmersiveShortsViewport() {
@@ -40183,6 +40185,14 @@ function teardownShortsImmersive() {
     }
     shortsLoadMore = null;
     shortsPagingReady = false;
+
+    if (shortsResizeHandler) {
+        window.removeEventListener('resize', shortsResizeHandler);
+        window.removeEventListener('orientationchange', shortsResizeHandler);
+        shortsResizeHandler = null;
+    }
+    shortsLockedWidth = 0;
+    document.documentElement.style.removeProperty('--shorts-slide-height');
 
     // Drop the comments sheet state so a later video page is unaffected
     const sheet = document.getElementById('shortsCommentsSheet');
@@ -40613,6 +40623,24 @@ async function startShortsFeed(options) {
     const scroll = document.getElementById('shortsScroll');
     if (!scroll) return;
 
+    // Lock the slide height to the visible viewport. Letting 100dvh resize as
+    // the mobile browser toolbar hides can shift every snap point mid-swipe.
+    const lockShortsSlideHeight = () => {
+        const height = Math.round(scroll.clientHeight || window.innerHeight);
+        if (height > 0) {
+            document.documentElement.style.setProperty('--shorts-slide-height', `${height}px`);
+        }
+    };
+    lockShortsSlideHeight();
+    shortsLockedWidth = window.innerWidth;
+    shortsResizeHandler = () => {
+        if (window.innerWidth === shortsLockedWidth) return;
+        shortsLockedWidth = window.innerWidth;
+        setTimeout(lockShortsSlideHeight, 250);
+    };
+    window.addEventListener('resize', shortsResizeHandler);
+    window.addEventListener('orientationchange', shortsResizeHandler);
+
     bindShortsKeyboard();
 
     shortsScrollObserver = new IntersectionObserver((entries) => {
@@ -40634,6 +40662,7 @@ async function startShortsFeed(options) {
     // the end. Keeping the DOM to a couple of pages keeps phones smooth.
     const SHORTS_PAGE_SIZE = 10;
     let renderBudget = SHORTS_PAGE_SIZE;
+    let loadMoreScheduled = false;
     const queuedEvents = [];
 
     // Reaction counts stream in behind the video paint, then patch the rail
@@ -40726,9 +40755,18 @@ async function startShortsFeed(options) {
             shortsLoadMore = null;
             return;
         }
-        renderBudget += SHORTS_PAGE_SIZE;
-        drainQueue();
-        appendEndSlide();
+
+        // Don't grow the scroll-snap container inside the observer callback;
+        // wait for the current snap frame so the swipe is not interrupted
+        if (loadMoreScheduled) return;
+        loadMoreScheduled = true;
+        requestAnimationFrame(() => {
+            loadMoreScheduled = false;
+            if (!document.getElementById('shortsScroll')) return;
+            renderBudget += SHORTS_PAGE_SIZE;
+            drainQueue();
+            appendEndSlide();
+        });
     };
 
     const appendSlide = (event) => {
@@ -41037,6 +41075,9 @@ function bindShortsKeyboard() {
         const sheet = document.getElementById('shortsCommentsSheet');
         const sheetOpen = sheet?.classList.contains('open');
 
+        // Let the app's dialog handler own Escape/arrow keys while a modal is open
+        if (typeof getOpenModals === 'function' && getOpenModals().length > 0) return;
+
         if (event.key === 'Escape') {
             event.preventDefault();
             if (sheetOpen) {
@@ -41056,5 +41097,5 @@ function bindShortsKeyboard() {
                 behavior: 'smooth'
             });
         }
-    });
+    }, true);
 }

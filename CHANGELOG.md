@@ -5,6 +5,13 @@ Fix: the acceptance is no longer a browser-only flag — it lands in the same pa
 Fix: a browser that already said "don't ask again" before this change has that choice folded into the settings once, so it survives the upgrade and gets published encrypted
 Polish: the "Don't ask again" checkbox clears itself after use, so a later re-prompt cannot silently switch the warnings off again
 
+## v2.7.49 - 2026-12-03
+
+Fix: the immersive feed no longer resizes its slides as the mobile browser toolbar hides/shows — the snap height is locked to the visible viewport so a swipe lands on the next video instead of a half-slide
+Fix: loading the next batch of shorts is deferred out of the IntersectionObserver callback, so growing the feed no longer interrupts the current snap
+Fix: overlay taps are responsive again — touch-action is set on the rail, topbar and profile header, and the profile header no longer hosts a nested scroll container
+Fix: Escape no longer closes the shorts feed while a dialog (login, zap, etc.) is open; the dialog handles the key first
+
 ## v2.7.48 - 2026-12-03
 
 Add: on phones, tapping an avatar or name in the immersive Shorts feed opens that creator's profile header as the first swipe-up card, followed by a vertical feed of only their Shorts

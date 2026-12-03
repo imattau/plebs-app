@@ -10976,6 +10976,7 @@ body.shorts-immersive .main-content {
     position: relative;
     height: 100vh;
     height: 100dvh;
+    height: var(--shorts-slide-height, 100dvh);
     scroll-snap-align: start;
     scroll-snap-stop: always;
     background: #000;
@@ -11016,6 +11017,7 @@ body.shorts-immersive .main-content {
     justify-content: space-between;
     gap: 0.5rem;
     padding: max(0.75rem, env(safe-area-inset-top)) 0.9rem 0.5rem;
+    transform: translateZ(0);
 }
 
 .shorts-topbar-title {
@@ -11053,6 +11055,8 @@ body.shorts-immersive .main-content {
     flex-direction: column;
     align-items: center;
     gap: 1.1rem;
+    /* Force a compositing layer above the native video on iOS */
+    transform: translateZ(0);
 }
 
 .shorts-avatar {
@@ -11226,6 +11230,7 @@ body.shorts-immersive .main-content {
     flex-direction: column;
     gap: 0.35rem;
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+    transform: translateZ(0);
 }
 
 .shorts-author {
@@ -11339,6 +11344,7 @@ body.shorts-immersive .main-content {
     filter: blur(38px) brightness(0.4) saturate(1.2);
     transform: scale(1.1);
     background: #000;
+    pointer-events: none;
 }
 
 .shorts-profile-content {
@@ -11347,7 +11353,7 @@ body.shorts-immersive .main-content {
     width: 100%;
     max-width: 440px;
     max-height: 100%;
-    overflow-y: auto;
+    overflow: hidden;
     -ms-overflow-style: none;
     scrollbar-width: none;
     display: flex;
@@ -11405,7 +11411,7 @@ body.shorts-immersive .main-content {
     line-height: 1.45;
     color: rgba(255, 255, 255, 0.85);
     display: -webkit-box;
-    -webkit-line-clamp: 5;
+    -webkit-line-clamp: 4;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
@@ -11485,6 +11491,50 @@ body.shorts-immersive .main-content {
     .shorts-profile-hint {
         animation: none;
     }
+}
+
+@media (max-height: 700px) {
+    .shorts-profile-avatar {
+        width: 72px;
+        height: 72px;
+        font-size: 1.6rem;
+    }
+
+    .shorts-profile-name {
+        font-size: 1.3rem;
+    }
+
+    .shorts-profile-content {
+        gap: 0.35rem;
+        padding-top: calc(64px + env(safe-area-inset-top));
+        padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    }
+
+    .shorts-profile-hint {
+        margin-top: 0.75rem;
+    }
+}
+
+/* Touch: keep vertical swipes on the overlay scrolling the feed */
+.shorts-scroll {
+    touch-action: pan-y;
+}
+
+.shorts-rail,
+.shorts-info,
+.shorts-topbar,
+.shorts-profile-content {
+    touch-action: pan-y;
+}
+
+.shorts-action,
+.shorts-round-btn,
+.shorts-avatar,
+.shorts-warning-btn,
+.shorts-info a,
+.shorts-tags a,
+.shorts-profile-btn {
+    touch-action: manipulation;
 }
 
 /* Landscape phones: keep the video full-bleed but tuck the rail in */

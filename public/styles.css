@@ -10976,6 +10976,7 @@ body.shorts-immersive .main-content {
     position: relative;
     height: 100vh;
     height: 100dvh;
+    height: var(--shorts-slide-height, 100dvh);
     scroll-snap-align: start;
     scroll-snap-stop: always;
     background: #000;
@@ -11016,6 +11017,7 @@ body.shorts-immersive .main-content {
     justify-content: space-between;
     gap: 0.5rem;
     padding: max(0.75rem, env(safe-area-inset-top)) 0.9rem 0.5rem;
+    transform: translateZ(0);
 }
 
 .shorts-topbar-title {
@@ -11053,6 +11055,8 @@ body.shorts-immersive .main-content {
     flex-direction: column;
     align-items: center;
     gap: 1.1rem;
+    /* Force a compositing layer above the native video on iOS */
+    transform: translateZ(0);
 }
 
 .shorts-avatar {
@@ -11226,6 +11230,7 @@ body.shorts-immersive .main-content {
     flex-direction: column;
     gap: 0.35rem;
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+    transform: translateZ(0);
 }
 
 .shorts-author {
@@ -11320,6 +11325,216 @@ body.shorts-immersive .main-content {
 .shorts-empty-text {
     margin: 0;
     font-size: 0.95rem;
+}
+
+/* Profile header slide at the top of a profile-scoped Shorts feed */
+.shorts-profile-slide {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.shorts-profile-bg {
+    position: absolute;
+    inset: -40px;
+    width: calc(100% + 80px);
+    height: calc(100% + 80px);
+    object-fit: cover;
+    filter: blur(38px) brightness(0.4) saturate(1.2);
+    transform: scale(1.1);
+    background: #000;
+    pointer-events: none;
+}
+
+.shorts-profile-content {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 440px;
+    max-height: 100%;
+    overflow: hidden;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.5rem;
+    padding: calc(76px + env(safe-area-inset-top)) 1.5rem calc(2rem + env(safe-area-inset-bottom));
+    color: #fff;
+}
+
+.shorts-profile-content::-webkit-scrollbar {
+    display: none;
+}
+
+.shorts-profile-avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 92px;
+    height: 92px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    border: 3px solid rgba(255, 255, 255, 0.92);
+    background: var(--accent);
+    color: #fff;
+    font-size: 2rem;
+    font-weight: 700;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.shorts-profile-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.shorts-profile-name {
+    margin: 0.5rem 0 0;
+    font-size: 1.55rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.shorts-profile-nip05 {
+    font-size: 0.8rem;
+    color: rgba(255, 255, 255, 0.65);
+    word-break: break-all;
+}
+
+.shorts-profile-bio {
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.85);
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.shorts-profile-bio a {
+    color: #8fd0ff;
+}
+
+.shorts-profile-stats {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.shorts-profile-stats strong {
+    color: #fff;
+    font-weight: 700;
+}
+
+.shorts-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.shorts-profile-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 44px;
+    padding: 0.55rem 1.15rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.shorts-profile-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.shorts-profile-btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+}
+
+.shorts-profile-btn.primary.following {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.45);
+}
+
+.shorts-profile-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 1.25rem;
+    font-size: 0.8rem;
+    color: rgba(255, 255, 255, 0.7);
+    animation: shortsProfileHint 1.8s ease-in-out infinite;
+}
+
+@keyframes shortsProfileHint {
+    0%, 100% { transform: translateY(0); opacity: 0.7; }
+    50% { transform: translateY(-4px); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .shorts-profile-hint {
+        animation: none;
+    }
+}
+
+@media (max-height: 700px) {
+    .shorts-profile-avatar {
+        width: 72px;
+        height: 72px;
+        font-size: 1.6rem;
+    }
+
+    .shorts-profile-name {
+        font-size: 1.3rem;
+    }
+
+    .shorts-profile-content {
+        gap: 0.35rem;
+        padding-top: calc(64px + env(safe-area-inset-top));
+        padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    }
+
+    .shorts-profile-hint {
+        margin-top: 0.75rem;
+    }
+}
+
+/* Touch: keep vertical swipes on the overlay scrolling the feed */
+.shorts-scroll {
+    touch-action: pan-y;
+}
+
+.shorts-rail,
+.shorts-info,
+.shorts-topbar,
+.shorts-profile-content {
+    touch-action: pan-y;
+}
+
+.shorts-action,
+.shorts-round-btn,
+.shorts-avatar,
+.shorts-warning-btn,
+.shorts-info a,
+.shorts-tags a,
+.shorts-profile-btn {
+    touch-action: manipulation;
 }
 
 /* Landscape phones: keep the video full-bleed but tuck the rail in */

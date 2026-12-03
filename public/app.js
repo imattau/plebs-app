@@ -15138,6 +15138,9 @@ async function handleRoute() {
     const hash = window.location.hash.slice(1) || '/';
     const pathParts = hash.split('/').filter(p => p);
 
+    // Only the Shorts routes may carry a "return to this short" focus
+    if (pathParts[0] !== 'shorts') shortsPendingFocusId = null;
+
     // Update meta tags with structured data
     const updateMetaTags = (title, description, image = null, type = 'website') => {
         const ogImage = image || './images/plebs-og.png';
@@ -15302,6 +15305,8 @@ async function handleRoute() {
         }).catch(error => {
             console.error('Failed to fetch profile metadata:', error);
         });
+    } else if (pathParts[0] === 'shorts' && pathParts[1]) {
+        loadShortsProfile(pathParts[1]);
     } else if (pathParts[0] === 'shorts') {
         loadShortsImmersive();
     } else if (pathParts[0] === 'tag' && pathParts[1]) {
@@ -40147,10 +40152,12 @@ function getUserColor(pubkey) {
 // which one is active (play/pause, overlays). No hand-rolled touch maths.
 
 const SHORTS_MUTE_STORAGE_KEY = 'plebsShortsMuted';
+const SHORTS_ORIGIN_STORAGE_KEY = 'plebsShortsOrigin';
 const shortsRevealedIds = new Set();
 let shortsScrollObserver = null;
 let shortsLoadMore = null;
 let shortsPagingReady = false;
+let shortsPendingFocusId = null;
 let shortsKeyboardBound = false;
 
 function isImmersiveShortsViewport() {
@@ -40224,6 +40231,168 @@ function scrollToPendingHomeShorts() {
     setTimeout(doScroll, 400);
 }
 
+function rememberShortsOrigin(eventId) {
+    if (!eventId) return;
+    try { sessionStorage.setItem(SHORTS_ORIGIN_STORAGE_KEY, eventId); } catch (error) { /* ignore */ }
+}
+
+// Leave the profile-scoped feed and land back on the short the viewer came from
+function leaveShortsProfile() {
+    let origin = null;
+    try { origin = sessionStorage.getItem(SHORTS_ORIGIN_STORAGE_KEY); } catch (error) { /* ignore */ }
+    shortsPendingFocusId = origin || null;
+    navigateTo('/shorts');
+}
+
+function goToAllShorts() {
+    shortsPendingFocusId = null;
+    try { sessionStorage.removeItem(SHORTS_ORIGIN_STORAGE_KEY); } catch (error) { /* ignore */ }
+    navigateTo('/shorts');
+}
+
+function shortsProfileSlideHTML(pubkey, profile) {
+    const displayName = profile?.name || profile?.display_name || `User ${pubkey.slice(0, 8)}`;
+    const avatarUrl = profile?.picture || profile?.avatar || '';
+    const nip05 = profile?.nip05 || '';
+    const about = profile?.about || '';
+    const isOwnProfile = currentUser?.pubkey === pubkey;
+
+    let npub = '';
+    try { npub = window.NostrTools.nip19.npubEncode(pubkey); } catch (error) { /* ignore */ }
+
+    const background = avatarUrl
+        ? `<img class="shorts-profile-bg" src="${escapeHtml(avatarUrl)}" alt="" aria-hidden="true">`
+        : '<div class="shorts-profile-bg"></div>';
+
+    const actions = isOwnProfile
+        ? '<button class="shorts-profile-btn" onclick="showEditProfileModal()">Edit profile</button>'
+        : `<button class="shorts-profile-btn primary" onclick="handleZap('${npub}', 1000)" ${npub ? '' : 'disabled'}>⚡ Zap</button>`;
+
+    return `
+        <div class="shorts-slide shorts-profile-slide" data-profile-pubkey="${pubkey}">
+            ${background}
+            <div class="shorts-profile-content">
+                <div class="shorts-profile-avatar">
+                    ${avatarUrl
+                        ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(displayName)}">`
+                        : `<span>${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`}
+                </div>
+                <h1 class="shorts-profile-name">${escapeHtml(displayName)}</h1>
+                ${nip05 ? `<div class="shorts-profile-nip05">${escapeHtml(nip05)}</div>` : ''}
+                <p class="shorts-profile-bio" id="shortsProfileBio"${about ? '' : ' hidden'}>${about ? processTextWithLinks(about) : ''}</p>
+                <div class="shorts-profile-stats">
+                    <span><strong id="shortsProfileShortCount">–</strong> <span id="shortsProfileShortLabel">Shorts</span></span>
+                    <span><strong id="shortsProfileFollowerCount">–</strong> ${t('stat.followers')}</span>
+                </div>
+                <div class="shorts-profile-actions" id="shortsProfileActions">${actions}</div>
+                <div class="shorts-profile-hint">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/>
+                    </svg>
+                    Swipe up for Shorts
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function shortsProfileDisplayName(pubkey) {
+    const profile = profileCache.get(pubkey);
+    return profile?.name || profile?.display_name || `User ${pubkey.slice(0, 8)}`;
+}
+
+function patchShortsProfileEndNames(pubkey) {
+    if (!pubkey) return;
+    const displayName = shortsProfileDisplayName(pubkey);
+    document.querySelectorAll('.shorts-profile-end-name').forEach(el => {
+        el.textContent = displayName;
+    });
+}
+
+function patchShortsProfileSlide(pubkey, profile) {
+    const slide = document.querySelector(`.shorts-profile-slide[data-profile-pubkey="${pubkey}"]`);
+    if (!slide || !profile) return;
+
+    const displayName = profile.name || profile.display_name || `User ${pubkey.slice(0, 8)}`;
+    const avatarUrl = profile.picture || profile.avatar || '';
+    const nip05 = profile.nip05 || '';
+    const about = profile.about || '';
+
+    const nameEl = slide.querySelector('.shorts-profile-name');
+    if (nameEl) nameEl.textContent = displayName;
+
+    const nip05El = slide.querySelector('.shorts-profile-nip05');
+    if (nip05El) nip05El.textContent = nip05;
+
+    const avatar = slide.querySelector('.shorts-profile-avatar');
+    if (avatar && avatarUrl) {
+        avatar.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(displayName)}">`;
+    }
+
+    const bg = slide.querySelector('.shorts-profile-bg');
+    if (bg && avatarUrl) {
+        if (bg.tagName === 'IMG') {
+            bg.src = avatarUrl;
+        } else {
+            bg.outerHTML = `<img class="shorts-profile-bg" src="${escapeHtml(avatarUrl)}" alt="" aria-hidden="true">`;
+        }
+    }
+
+    const bio = slide.querySelector('#shortsProfileBio');
+    if (bio && about) {
+        bio.innerHTML = processTextWithLinks(about);
+        bio.hidden = false;
+    }
+
+    document.querySelectorAll('.shorts-profile-end-name').forEach(el => {
+        el.textContent = displayName;
+    });
+}
+
+function hydrateShortsProfileHeader(pubkey) {
+    const cached = profileCache.get(pubkey);
+    if (cached) {
+        patchShortsProfileSlide(pubkey, cached);
+        document.title = `${cached.name || cached.display_name || 'Profile'} - Shorts - Plebs`;
+    } else {
+        fetchUserProfile(pubkey).then(profile => {
+            if (!profile) return;
+            patchShortsProfileSlide(pubkey, profile);
+            document.title = `${profile.name || profile.display_name || 'Profile'} - Shorts - Plebs`;
+        }).catch(() => {});
+    }
+
+    const isOwnProfile = currentUser?.pubkey === pubkey;
+    if (currentUser && !isOwnProfile) {
+        isFollowing(pubkey).then(following => {
+            const actions = document.getElementById('shortsProfileActions');
+            if (!actions || actions.querySelector('.shorts-profile-follow')) return;
+            const button = document.createElement('button');
+            button.className = `shorts-profile-btn shorts-profile-follow${following ? ' following' : ' primary'}`;
+            button.textContent = following ? t('button.unfollow') : t('button.follow');
+            button.setAttribute('onclick', `handleFollow('${pubkey}', ${following})`);
+            actions.insertBefore(button, actions.firstChild);
+        }).catch(() => {});
+    }
+
+    fetchAuthorFollowerCount(pubkey, (count) => setShortsProfileFollowerCount(count))
+        .then(count => setShortsProfileFollowerCount(count))
+        .catch(() => {});
+}
+
+function setShortsProfileShortCount(count) {
+    const value = Number(count) || 0;
+    const el = document.getElementById('shortsProfileShortCount');
+    if (el) el.textContent = formatNumber(value);
+    const label = document.getElementById('shortsProfileShortLabel');
+    if (label) label.textContent = value === 1 ? 'Short' : 'Shorts';
+}
+
+function setShortsProfileFollowerCount(count) {
+    const el = document.getElementById('shortsProfileFollowerCount');
+    if (el) el.textContent = formatNumber(Number(count) || 0);
+}
+
 function toggleShortsMute() {
     const muted = !shortsShouldBeMuted();
     localStorage.setItem(SHORTS_MUTE_STORAGE_KEY, String(muted));
@@ -40239,7 +40408,7 @@ function toggleShortsMute() {
     }
 }
 
-function shortsSlideHTML(event, profile) {
+function shortsSlideHTML(event, profile, { profileLinks = true } = {}) {
     const videoData = parseNip71VideoEvent(event);
     if (!videoData || !videoData.url) return '';
 
@@ -40253,6 +40422,16 @@ function shortsSlideHTML(event, profile) {
 
     const isOwnVideo = currentUser?.pubkey === event.pubkey;
     const needsWarning = !isOwnVideo && isVideoNSFW(event) && !shouldShowNSFW() && !shortsRevealedIds.has(event.id);
+
+    const avatarContent = avatarUrl
+        ? `<img src="${escapeHtml(avatarUrl)}" alt="" loading="lazy">`
+        : `<span>${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`;
+    const avatarMarkup = profileLinks
+        ? `<a class="shorts-avatar" href="#/shorts/${event.pubkey}" onclick="rememberShortsOrigin('${event.id}')" aria-label="${escapeHtml(displayName)}">${avatarContent}</a>`
+        : `<div class="shorts-avatar" aria-hidden="true">${avatarContent}</div>`;
+    const authorMarkup = profileLinks
+        ? `<a class="shorts-author" href="#/shorts/${event.pubkey}" onclick="rememberShortsOrigin('${event.id}')">${escapeHtml(displayName)}</a>`
+        : `<span class="shorts-author">${escapeHtml(displayName)}</span>`;
 
     return `
         <div class="shorts-slide" data-event-id="${event.id}" data-pubkey="${event.pubkey}">
@@ -40274,11 +40453,7 @@ function shortsSlideHTML(event, profile) {
             <div class="shorts-gradient"></div>
 
             <div class="shorts-rail">
-                <a class="shorts-avatar" href="#/profile/${event.pubkey}" aria-label="${escapeHtml(displayName)}">
-                    ${avatarUrl
-                        ? `<img src="${escapeHtml(avatarUrl)}" alt="" loading="lazy">`
-                        : `<span>${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`}
-                </a>
+                ${avatarMarkup}
                 <button class="shorts-action${likeCount > 0 ? ' has-count' : ''}${reactions.userReaction === 'like' ? ' liked' : ''}" data-action="like"
                     data-event-id="${event.id}" onclick="shortsLike('${event.id}', this)" aria-label="Like">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -40311,7 +40486,7 @@ function shortsSlideHTML(event, profile) {
             </div>
 
             <div class="shorts-info">
-                <a class="shorts-author" href="#/profile/${event.pubkey}">${escapeHtml(displayName)}</a>
+                ${authorMarkup}
                 ${title ? `<p class="shorts-title">${escapeHtml(title)}</p>` : ''}
                 ${tags.length ? `<div class="shorts-tags">${tags.map(tag => `<a href="#/tag/${encodeURIComponent(tag)}">#${escapeHtml(tag)}</a>`).join('')}</div>` : ''}
             </div>
@@ -40327,8 +40502,65 @@ async function loadShortsImmersive() {
         return;
     }
 
+    await startShortsFeed({
+        currentView: 'shorts',
+        filter: { kinds: [34236, 22], limit: 40 },
+        backAction: 'leaveShortsImmersive()',
+        backLabel: 'Close shorts',
+        profileLinks: true,
+        headerHTML: '',
+        emptyHTML: `
+            <div class="shorts-slide shorts-status-slide">
+                <p class="shorts-empty-text">No shorts found yet.</p>
+                <button class="shorts-warning-btn" onclick="leaveShortsImmersive()">Back to feed</button>
+            </div>`,
+        endHTML: null,
+    });
+}
+
+async function loadShortsProfile(pubkeyRaw) {
+    let pubkey = pubkeyRaw;
+    if (pubkey.startsWith('npub1')) {
+        try {
+            const decoded = window.NostrTools.nip19.decode(pubkey);
+            if (decoded.type === 'npub') pubkey = decoded.data;
+        } catch (error) { /* keep the raw value */ }
+    }
+
+    // Desktop keeps the regular profile page
+    if (!isImmersiveShortsViewport()) {
+        navigateTo(`/profile/${pubkey}`);
+        return;
+    }
+
+    const profile = profileCache.get(pubkey) || null;
+    const displayName = profile?.name || profile?.display_name || `User ${pubkey.slice(0, 8)}`;
+
+    await startShortsFeed({
+        currentView: 'shorts-profile',
+        filter: { kinds: [34236, 22], authors: [pubkey], limit: 50 },
+        backAction: 'leaveShortsProfile()',
+        backLabel: 'Back to shorts',
+        profileLinks: false,
+        headerHTML: shortsProfileSlideHTML(pubkey, profile),
+        emptyHTML: `
+            <div class="shorts-slide shorts-status-slide">
+                <p class="shorts-empty-text">No Shorts from <span class="shorts-profile-end-name">${escapeHtml(displayName)}</span> yet.</p>
+                <button class="shorts-warning-btn" onclick="goToAllShorts()">Back to all Shorts</button>
+            </div>`,
+        endHTML: `
+            <div class="shorts-slide shorts-status-slide">
+                <p class="shorts-empty-text">That's all from <span class="shorts-profile-end-name">${escapeHtml(displayName)}</span>.</p>
+                <button class="shorts-warning-btn" onclick="goToAllShorts()">Back to all Shorts</button>
+            </div>`,
+        profilePubkey: pubkey,
+        onCount: (count) => setShortsProfileShortCount(count),
+    });
+}
+
+async function startShortsFeed(options) {
     teardownShortsImmersive();
-    currentView = 'shorts';
+    currentView = options.currentView || 'shorts';
     document.body.classList.add('shorts-immersive');
 
     const mainContent = document.getElementById('mainContent');
@@ -40337,10 +40569,10 @@ async function loadShortsImmersive() {
     mainContent.innerHTML = `
         <div class="shorts-view">
             <div class="shorts-scroll" id="shortsScroll">
-                <div class="shorts-slide shorts-status-slide"><div class="spinner" style="margin: 0;"></div></div>
+                ${options.headerHTML || '<div class="shorts-slide shorts-status-slide"><div class="spinner" style="margin: 0;"></div></div>'}
             </div>
             <div class="shorts-topbar">
-                <button class="shorts-round-btn" onclick="leaveShortsImmersive()" aria-label="Close shorts">
+                <button class="shorts-round-btn" onclick="${options.backAction}" aria-label="${escapeHtml(options.backLabel || 'Close shorts')}">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                         <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
                     </svg>
@@ -40391,6 +40623,10 @@ async function loadShortsImmersive() {
         });
     }, { root: scroll, threshold: 0.6 });
 
+    // The profile header (or the loading slide) is already in the DOM
+    scroll.querySelectorAll('.shorts-slide').forEach(slide => shortsScrollObserver.observe(slide));
+
+    const hasHeader = !!options.headerHTML;
     const seenIds = new Set();
     let renderedCount = 0;
 
@@ -40414,12 +40650,12 @@ async function loadShortsImmersive() {
 
     const renderSlide = (event) => {
         const profile = profileCache.get(event.pubkey) || null;
-        const html = shortsSlideHTML(event, profile);
+        const html = shortsSlideHTML(event, profile, { profileLinks: options.profileLinks !== false });
         if (!html) return false;
 
         allEvents.set(event.id, event);
 
-        if (renderedCount === 0) scroll.innerHTML = '';
+        if (renderedCount === 0 && !hasHeader) scroll.innerHTML = '';
         renderedCount++;
 
         scroll.insertAdjacentHTML('beforeend', html);
@@ -40429,6 +40665,16 @@ async function loadShortsImmersive() {
         reactionQueue.add(event.id);
         clearTimeout(reactionTimer);
         reactionTimer = setTimeout(flushReactions, 300);
+
+        // Returning from a profile view: land on the short the viewer left
+        if (shortsPendingFocusId === event.id) {
+            shortsPendingFocusId = null;
+            try { sessionStorage.removeItem('plebsShortsOrigin'); } catch (error) { /* ignore */ }
+            requestAnimationFrame(() => {
+                slide.scrollIntoView({ block: 'start' });
+                activateShortsSlide(slide);
+            });
+        }
 
         // Names/avatars arrive async; patch this slide when the profile loads
         if (!profile) {
@@ -40445,7 +40691,7 @@ async function loadShortsImmersive() {
             }).catch(() => {});
         }
 
-        if (renderedCount === 1) activateShortsSlide(slide);
+        if (renderedCount === 1 && !hasHeader) activateShortsSlide(slide);
         return true;
     };
 
@@ -40459,14 +40705,30 @@ async function loadShortsImmersive() {
         }
     };
 
+    // The end-of-creator card must stay after every rendered short, so wait
+    // until the queue is empty (the profile may have more than one page)
+    let endSlideAdded = false;
+    const appendEndSlide = () => {
+        if (endSlideAdded || !options.endHTML || renderedCount === 0 || queuedEvents.length > 0) return;
+        endSlideAdded = true;
+        scroll.insertAdjacentHTML('beforeend', options.endHTML);
+        const endSlide = scroll.lastElementChild;
+        if (endSlide) {
+            patchShortsProfileEndNames(options.profilePubkey);
+            shortsScrollObserver.observe(endSlide);
+        }
+    };
+
     // activateShortsSlide calls this once the viewer is within a page of the end
     shortsLoadMore = () => {
         if (queuedEvents.length === 0) {
+            appendEndSlide();
             shortsLoadMore = null;
             return;
         }
         renderBudget += SHORTS_PAGE_SIZE;
         drainQueue();
+        appendEndSlide();
     };
 
     const appendSlide = (event) => {
@@ -40481,7 +40743,7 @@ async function loadShortsImmersive() {
     };
 
     try {
-        await queryEvents({ kinds: [34236, 22], limit: 40 }, appendSlide);
+        await queryEvents(options.filter, appendSlide);
     } catch (error) {
         console.warn('Failed to load shorts:', error);
     }
@@ -40490,17 +40752,46 @@ async function loadShortsImmersive() {
     clearTimeout(reactionTimer);
     flushReactions();
 
+    // Returning from a profile view: keep pulling pages until the originating
+    // short is rendered so we can land back on it
+    if (shortsPendingFocusId) {
+        let guard = 0;
+        while (shortsPendingFocusId && queuedEvents.length > 0 && guard++ < 30) {
+            renderBudget += SHORTS_PAGE_SIZE;
+            drainQueue();
+        }
+        if (shortsPendingFocusId) shortsPendingFocusId = null;
+    }
+
     if (queuedEvents.length === 0) shortsLoadMore = null;
     shortsPagingReady = true;
 
+    if (typeof options.onCount === 'function') options.onCount(seenIds.size);
+
     if (renderedCount === 0) {
-        scroll.innerHTML = `
-            <div class="shorts-slide shorts-status-slide">
-                <p class="shorts-empty-text">No shorts found yet.</p>
-                <button class="shorts-warning-btn" onclick="leaveShortsImmersive()">Back to feed</button>
-            </div>
-        `;
+        if (hasHeader) {
+            if (options.emptyHTML) {
+                scroll.insertAdjacentHTML('beforeend', options.emptyHTML);
+                const emptySlide = scroll.lastElementChild;
+                if (emptySlide) {
+                    patchShortsProfileEndNames(options.profilePubkey);
+                    shortsScrollObserver.observe(emptySlide);
+                }
+            }
+        } else {
+            scroll.innerHTML = options.emptyHTML || `
+                <div class="shorts-slide shorts-status-slide">
+                    <p class="shorts-empty-text">No shorts found yet.</p>
+                    <button class="shorts-warning-btn" onclick="leaveShortsImmersive()">Back to feed</button>
+                </div>
+            `;
+        }
+    } else {
+        // Offer a way back to the general feed when this creator runs out
+        appendEndSlide();
     }
+
+    if (options.profilePubkey) hydrateShortsProfileHeader(options.profilePubkey);
 }
 
 async function activateShortsSlide(slide) {
